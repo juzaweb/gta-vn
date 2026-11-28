@@ -12,7 +12,7 @@
 - [x] Băng đảng (Gang/Crew) & Nhà an toàn (Safehouse) — docs/plans/2026-11-28-gangs-safehouse-plan.md
 - [x] Trực thăng & Nhảy dù (Helicopter & Parachute) — docs/plans/2026-11-28-helicopter-parachute-plan.md
 - [x] Đại Phi Vụ Cướp Ngân Hàng (Co-op Bank Heist: khoan két, hốt tiền, tẩu thoát) — docs/plans/2026-11-28-bank-heist-plan.md
-- [ ] Săn lùng & Tiền thưởng (Bounty Hunting: treo thưởng, minimap, nhận tiền khi hạ mục tiêu) — docs/plans/2026-11-28-bounty-hunting-plan.md
+- [x] Săn lùng & Tiền thưởng (Bounty Hunting: treo thưởng, minimap, nhận tiền khi hạ mục tiêu) — docs/plans/2026-11-28-bounty-hunting-plan.md
 - [ ] Casino "Lucky Seven" (Slot machine, Roulette Đỏ/Đen, ví chip lưu profile) — docs/plans/2026-11-28-casino-lucky-seven-plan.md
 - [ ] Danh vọng, Cấp độ & Thành tựu (RP 1–100, 24 thành tựu, mục tiêu hàng ngày) — docs/plans/2026-11-28-reputation-progression-plan.md
 - [ ] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
