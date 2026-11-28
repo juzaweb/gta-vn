@@ -57,7 +57,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          model: ${{ inputs.model || vars.OPENCODE_MODEL || 'anthropic/claude-sonnet-5-5' }}
+          model: ${{ inputs.model || vars.OPENCODE_MODEL || 'opencode/hy4-flash-free' }}
           use_github_token: true
           prompt: |
             Bạn chạy tự động trong CI của repo gta-vn. Hãy làm theo skill sau.
