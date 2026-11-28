@@ -35,17 +35,17 @@ Tăng tính gắn kết xã hội MMO và tạo mục tiêu dài hạn để ti�
      - Cho phép chọn Safehouse làm **điểm hồi sinh mặc định** khi bị hạ.
 
 ## Task list
-- [ ] **P1 — Shared Safehouse POIs, Gang Types & Protocol**:
+- [x] **P1 — Shared Safehouse POIs, Gang Types & Protocol**:
   - Cập nhật `shared/city.ts`: thêm `4–6` POI loại `'safehouse'` với `id`, `name`, `price`, `spawnPos`, `garagePos`.
   - Cập nhật `shared/config.ts`: thêm `GANG_CREATE_COST`, `GANG_COLORS`, `SAFEHOUSE_CONFIG`.
   - Cập nhật `shared/protocol.ts`: thêm `GangMessage`, `SafehouseMessage`, `gangTag`/`gangColor` vào player metadata và `safehouseStates` khi `welcome`/thay đổi.
-- [ ] **P2 — SQLite Persistence & Server Logic**:
+- [x] **P2 — SQLite Persistence & Server Logic**:
   - Cập nhật `server/persistence.ts`: thêm schema & hàm CRUD cho `gangs`, `gang_members`, `safehouses`.
   - Cập nhật `server/room.ts`: xử lý tạo/vào/rời băng đảng, lọc chat `/g`, chặn friendly-fire giữa thành viên cùng băng đảng, xử lý mua/nghỉ ngơi tại Safehouse và hồi sinh tại Safehouse của chủ sở hữu.
-- [ ] **P3 — Client UI, Minimap & 3D World Markers**:
+- [x] **P3 — Client UI, Minimap & 3D World Markers**:
   - `src/render/city.ts` & `src/render/minimap.ts`: vẽ cổng Safehouse với vòng sáng tương tác + icon ngôi nhà trên Minimap, vẽ chấm đồng đội băng đảng nổi bật trên Minimap.
   - `src/ui/hud.ts` & `src/ui/menu.ts`: thêm panel quản lý Băng đảng (tạo/gia nhập/rời), bảng mua/sử dụng Safehouse khi nhấn `E`, và hiển thị `[TAG]` trên nameplate/leaderboard.
-- [ ] **P4 — Testing & Verification**:
+- [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/city.test.ts` & `tests/protocol.test.ts`: validate các POI Safehouse, `GangMessage` và `SafehouseMessage`.
   - Integration test trong `tests/server.test.ts`: tạo băng đảng, kiểm tra chặn friendly-fire, mua Safehouse và hồi sinh tại Safehouse.
   - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.

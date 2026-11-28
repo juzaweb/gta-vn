@@ -1,4 +1,11 @@
-import { CHAT_MAX_LENGTH, NEON_COLORS, TUNING_COSTS, WEAPON_ORDER } from './config';
+import {
+  CHAT_MAX_LENGTH,
+  GANG_TAG_MAX,
+  GANG_TAG_MIN,
+  NEON_COLORS,
+  TUNING_COSTS,
+  WEAPON_ORDER,
+} from './config';
 import type { TuningItem, WeatherKind } from './config';
 
 export interface InputMessage {
@@ -78,6 +85,30 @@ export interface TuneMessage {
   neon?: number;
 }
 
+export type GangAction = 'create' | 'join' | 'leave' | 'kick';
+
+export interface GangMessage {
+  t: 'gang';
+  action: GangAction;
+  /** `[A-Z0-9]{2,4}`, required by `create` / `join` / `kick`. */
+  tag?: string;
+  /** Optional display name for `create`; defaults to the tag. */
+  name?: string;
+  /** Emblem color picked from `GANG_COLORS` on `create`. */
+  color?: number;
+  /** Target player id for `kick`. */
+  target?: number;
+}
+
+export type SafehouseAction = 'buy' | 'rest' | 'spawn_toggle';
+
+export interface SafehouseMessage {
+  t: 'safehouse';
+  action: SafehouseAction;
+  /** `PoiPoint.id` of the targeted safehouse. */
+  poi: number;
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -88,7 +119,9 @@ export type ClientMessage =
   | PingMessage
   | InteractMessage
   | ShopMessage
-  | TuneMessage;
+  | TuneMessage
+  | GangMessage
+  | SafehouseMessage;
 
 export type PlayerRow = [
   number,
@@ -181,14 +214,62 @@ export interface SelfSnapshot {
   /** `flags` of the driven car (see `tuningFlags`), `0` while on foot. */
   tuning: number;
   mission?: MissionSnapshot;
+  gang?: GangBadge;
+}
+
+export interface GangBadge {
+  tag: string;
+  color: number;
+}
+
+export interface GangMemberEntry {
+  id: number;
+  name: string;
+  leader: boolean;
+}
+
+export interface GangSnapshot {
+  tag: string;
+  color: number;
+  leaderId: number | null;
+  members: GangMemberEntry[];
+}
+
+export interface GangStateMessage {
+  t: 'gang_state';
+  gang: GangSnapshot | null;
+}
+
+export interface SafehouseState {
+  poi: number;
+  name: string;
+  price: number;
+  /** Display name of the current owner, or null when the safehouse is for sale. */
+  owner: string | null;
+  /** Owned by the receiving player. */
+  owned: boolean;
+  /** Owned by a gang mate, so the player may rest there. */
+  shared: boolean;
+  /** Selected by the receiving player as respawn point. */
+  spawn: boolean;
+  /** Seconds left before wanted stars can be cleared again (0 = ready). */
+  cooldown: number;
+  /** Saved personal vehicle type index, -1 when the garage is empty. */
+  savedVehicle: number;
+}
+
+export interface SafehouseStateMessage {
+  t: 'safehouse_state';
+  states: SafehouseState[];
 }
 
 export type GameEvent =
   | { k: 'shot'; id: number; w: number; ox: number; oy: number; oz: number; ex: number; ey: number; ez: number }
   | { k: 'hit'; id: number; target: number; dmg: number }
   | { k: 'kill'; id: number; target: number; weapon: number }
-  | { k: 'join'; id: number; name: string; skin: number }
+  | { k: 'join'; id: number; name: string; skin: number; tag?: string; color?: number }
   | { k: 'leave'; id: number }
+  | { k: 'gang_tag'; id: number; tag: string; color: number }
   | { k: 'enter'; id: number; v: number }
   | { k: 'exit'; id: number; v: number }
   | { k: 'respawn'; id: number; x: number; y: number; z: number }
@@ -207,6 +288,8 @@ export interface SnapshotMessage {
   /** In-flight grenades visible around the player. */
   g?: GrenadeRow[];
   event?: FreemodeEventState;
+  /** Gang mate positions, `[id, x, z, deadFlag]`, sent regardless of interest radius. */
+  gm?: GangMateRow[];
   ev: GameEvent[];
   /** World clock (0..1) so every client renders the same sky. */
   wt?: number;
@@ -214,11 +297,16 @@ export interface SnapshotMessage {
   wx?: WeatherKind;
 }
 
+/** `[id, x, z, deadFlag]` */
+export type GangMateRow = [number, number, number, number];
+
 export interface RosterEntry {
   id: number;
   name: string;
   skin: number;
   hp: number;
+  tag?: string;
+  color?: number;
 }
 
 export interface WelcomeMessage {
@@ -262,12 +350,27 @@ export interface ErrorMessage {
   msg: string;
 }
 
-export type ServerMessage = SnapshotMessage | WelcomeMessage | ChatMessage | PongMessage | ErrorMessage;
+export type ServerMessage =
+  | SnapshotMessage
+  | WelcomeMessage
+  | ChatMessage
+  | PongMessage
+  | ErrorMessage
+  | GangStateMessage
+  | SafehouseStateMessage;
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const NAME_RE = /^[\p{L}\p{N} _.-]{2,16}$/u;
+const GANG_TAG_RE = new RegExp(`^[A-Z0-9]{${GANG_TAG_MIN},${GANG_TAG_MAX}}$`);
+
+/** Uppercases and validates a gang tag; returns null when it is not acceptable. */
+export function sanitizeGangTag(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const tag = raw.trim().toUpperCase();
+  return GANG_TAG_RE.test(tag) ? tag : null;
+}
 
 export function sanitizeName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -414,6 +517,49 @@ export function parseClientMessage(raw: string): ParseResult {
           ? clampInt(msg.neon ?? 1, 1, NEON_COLORS.length)
           : undefined;
       return { ok: true, msg: neon === undefined ? { t: 'tune', upgrade } : { t: 'tune', upgrade, neon } };
+    }
+    case 'gang': {
+      if (
+        msg.action !== 'create' &&
+        msg.action !== 'join' &&
+        msg.action !== 'leave' &&
+        msg.action !== 'kick'
+      ) {
+        return { ok: false, error: 'invalid-gang-action' };
+      }
+      if (msg.action === 'leave') return { ok: true, msg: { t: 'gang', action: 'leave' } };
+
+      const tag = sanitizeGangTag(msg.tag);
+      if (!tag) return { ok: false, error: 'invalid-gang-tag' };
+
+      if (msg.action === 'kick') {
+        if (!isInt(msg.target) || msg.target < 1) {
+          return { ok: false, error: 'invalid-gang-target' };
+        }
+        return { ok: true, msg: { t: 'gang', action: 'kick', tag, target: msg.target } };
+      }
+      if (msg.action === 'join') return { ok: true, msg: { t: 'gang', action: 'join', tag } };
+
+      // A blank display name means "use the tag", so treat it as absent.
+      const rawName = typeof msg.name === 'string' ? msg.name.trim() : null;
+      const name = !rawName ? undefined : sanitizeChat(rawName);
+      if (rawName && !name) return { ok: false, error: 'invalid-gang-name' };
+      if (msg.color !== undefined && (!isInt(msg.color) || msg.color < 0 || msg.color > 0xffffff)) {
+        return { ok: false, error: 'invalid-gang-color' };
+      }
+      const created: GangMessage = { t: 'gang', action: 'create', tag };
+      if (name) created.name = name;
+      if (msg.color !== undefined) created.color = msg.color;
+      return { ok: true, msg: created };
+    }
+    case 'safehouse': {
+      if (msg.action !== 'buy' && msg.action !== 'rest' && msg.action !== 'spawn_toggle') {
+        return { ok: false, error: 'invalid-safehouse-action' };
+      }
+      if (!isInt(msg.poi) || msg.poi < 1) {
+        return { ok: false, error: 'invalid-safehouse-poi' };
+      }
+      return { ok: true, msg: { t: 'safehouse', action: msg.action, poi: msg.poi } };
     }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };

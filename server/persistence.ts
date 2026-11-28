@@ -16,6 +16,28 @@ export interface StoredProfile {
   unlockedWeapons: number;
 }
 
+export interface StoredGang {
+  id: number;
+  tag: string;
+  name: string;
+  color: number;
+  leaderToken: string;
+}
+
+export interface GangMemberRow {
+  gangId: number;
+  token: string;
+  name: string;
+  role: 'leader' | 'member';
+}
+
+export interface StoredSafehouse {
+  poiId: number;
+  ownerToken: string;
+  savedVehicleType: string | null;
+  savedVehicleColor: number | null;
+}
+
 interface ProfileRow {
   name: string;
   money: number;
@@ -25,6 +47,28 @@ interface ProfileRow {
   yaw: number;
   armor: number;
   unlocked_weapons: number;
+}
+
+interface GangTableRow {
+  id: number;
+  tag: string;
+  name: string;
+  color: number;
+  leader_token: string;
+}
+
+interface GangMemberTableRow {
+  gang_id: number;
+  token: string;
+  name: string;
+  role: string;
+}
+
+interface SafehouseTableRow {
+  poi_id: number;
+  owner_token: string;
+  saved_vehicle_type: string | null;
+  saved_vehicle_color: number | null;
 }
 
 interface ColumnInfo {
@@ -53,6 +97,28 @@ export class ProfileStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS gangs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tag TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        color INTEGER NOT NULL,
+        leader_token TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS gang_members (
+        token TEXT PRIMARY KEY,
+        gang_id INTEGER NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member',
+        joined_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS safehouses (
+        poi_id INTEGER PRIMARY KEY,
+        owner_token TEXT NOT NULL,
+        saved_vehicle_type TEXT,
+        saved_vehicle_color INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_gang_members_gang ON gang_members(gang_id);
     `);
     this.migrateColumns();
   }
@@ -155,5 +221,218 @@ export class ProfileStore {
 
   close(): void {
     this.db.close();
+  }
+
+  listGangs(): StoredGang[] {
+    const rows = this.db
+      .prepare('SELECT id, tag, name, color, leader_token FROM gangs ORDER BY id')
+      .all() as unknown as GangTableRow[];
+    return rows.map((row) => this.gangFromRow(row));
+  }
+
+  findGangByTag(tag: string): StoredGang | null {
+    const row = this.db
+      .prepare('SELECT id, tag, name, color, leader_token FROM gangs WHERE tag = ?')
+      .get(tag) as GangTableRow | undefined;
+    return row ? this.gangFromRow(row) : null;
+  }
+
+  findGangByMember(token: string): StoredGang | null {
+    const row = this.db
+      .prepare(
+        `SELECT g.id, g.tag, g.name, g.color, g.leader_token
+         FROM gangs g JOIN gang_members m ON m.gang_id = g.id
+         WHERE m.token = ?`,
+      )
+      .get(token) as GangTableRow | undefined;
+    return row ? this.gangFromRow(row) : null;
+  }
+
+  createGang(
+    tag: string,
+    name: string,
+    color: number,
+    leaderToken: string,
+    leaderName: string,
+  ): StoredGang | null {
+    const existing = this.findGangByTag(tag);
+    if (existing) return null;
+    try {
+      this.db.exec('BEGIN');
+      const now = Date.now();
+      const result = this.db
+        .prepare(
+          `INSERT INTO gangs (tag, name, color, leader_token, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(tag, name, color, leaderToken, now);
+      const id = Number(result.lastInsertRowid);
+      this.db
+        .prepare(
+          `INSERT INTO gang_members (token, gang_id, role, joined_at)
+           VALUES (?, ?, 'leader', ?)
+           ON CONFLICT(token) DO UPDATE SET
+             gang_id = excluded.gang_id,
+             role = excluded.role,
+             joined_at = excluded.joined_at`,
+        )
+        .run(leaderToken, id, now);
+      this.renameMember(leaderToken, leaderName);
+      this.db.exec('COMMIT');
+      return { id, tag, name, color, leaderToken };
+    } catch {
+      this.db.exec('ROLLBACK');
+      return null;
+    }
+  }
+
+  joinGang(gangId: number, token: string, name: string): boolean {
+    const now = Date.now();
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO gang_members (token, gang_id, role, joined_at)
+           VALUES (?, ?, 'member', ?)
+           ON CONFLICT(token) DO UPDATE SET
+             gang_id = excluded.gang_id,
+             role = excluded.role,
+             joined_at = excluded.joined_at`,
+        )
+        .run(token, gangId, now);
+      this.renameMember(token, name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  leaveGang(token: string): void {
+    this.db.prepare('DELETE FROM gang_members WHERE token = ?').run(token);
+  }
+
+  listGangMembers(gangId: number): GangMemberRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT gang_id, token, role,
+           COALESCE((SELECT name FROM players WHERE players.token = gang_members.token), token) AS name
+         FROM gang_members WHERE gang_id = ? ORDER BY joined_at`,
+      )
+      .all(gangId) as unknown as GangMemberTableRow[];
+    return rows.map((row) => ({
+      gangId: row.gang_id,
+      token: row.token,
+      name: row.name,
+      role: row.role === 'leader' ? 'leader' : 'member',
+    }));
+  }
+
+  removeGangMember(gangId: number, token: string): void {
+    this.db
+      .prepare('DELETE FROM gang_members WHERE gang_id = ? AND token = ?')
+      .run(gangId, token);
+  }
+
+  countGangMembers(gangId: number): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS total FROM gang_members WHERE gang_id = ?')
+      .get(gangId) as { total: number } | undefined;
+    return Number(row?.total ?? 0);
+  }
+
+  deleteGang(gangId: number): void {
+    try {
+      this.db.exec('BEGIN');
+      this.db.prepare('DELETE FROM gangs WHERE id = ?').run(gangId);
+      this.db.prepare('DELETE FROM gang_members WHERE gang_id = ?').run(gangId);
+      this.db.exec('COMMIT');
+    } catch {
+      this.db.exec('ROLLBACK');
+    }
+  }
+
+  listSafehouses(): StoredSafehouse[] {
+    const rows = this.db
+      .prepare(
+        'SELECT poi_id, owner_token, saved_vehicle_type, saved_vehicle_color FROM safehouses',
+      )
+      .all() as unknown as SafehouseTableRow[];
+    return rows.map((row) => ({
+      poiId: row.poi_id,
+      ownerToken: row.owner_token,
+      savedVehicleType: row.saved_vehicle_type,
+      savedVehicleColor: row.saved_vehicle_color,
+    }));
+  }
+
+  findSafehouse(poiId: number): StoredSafehouse | null {
+    const row = this.db
+      .prepare(
+        'SELECT poi_id, owner_token, saved_vehicle_type, saved_vehicle_color FROM safehouses WHERE poi_id = ?',
+      )
+      .get(poiId) as SafehouseTableRow | undefined;
+    if (!row) return null;
+    return {
+      poiId: row.poi_id,
+      ownerToken: row.owner_token,
+      savedVehicleType: row.saved_vehicle_type,
+      savedVehicleColor: row.saved_vehicle_color,
+    };
+  }
+
+  /**
+   * Claims a safehouse for `ownerToken`. Returns false when somebody else already
+   * owns it, so the caller must not charge the player.
+   */
+  buySafehouse(poiId: number, ownerToken: string): boolean {
+    const now = Date.now();
+    try {
+      this.db.exec('BEGIN');
+      const existing = this.findSafehouse(poiId);
+      if (existing && existing.ownerToken !== ownerToken) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO safehouses (poi_id, owner_token, saved_vehicle_type, saved_vehicle_color, updated_at)
+           VALUES (?, ?, NULL, NULL, ?)
+           ON CONFLICT(poi_id) DO UPDATE SET
+             updated_at = excluded.updated_at`,
+        )
+        .run(poiId, ownerToken, now);
+      this.db.exec('COMMIT');
+      return true;
+    } catch {
+      this.db.exec('ROLLBACK');
+      return false;
+    }
+  }
+
+  saveSafehouseVehicle(
+    poiId: number,
+    ownerToken: string,
+    type: string | null,
+    color: number | null,
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE safehouses SET saved_vehicle_type = ?, saved_vehicle_color = ?, updated_at = ?
+         WHERE poi_id = ? AND owner_token = ?`,
+      )
+      .run(type, color, Date.now(), poiId, ownerToken);
+  }
+
+  private renameMember(token: string, name: string): void {
+    this.db.prepare('UPDATE players SET name = ? WHERE token = ?').run(name, token);
+  }
+
+  private gangFromRow(row: GangTableRow): StoredGang {
+    return {
+      id: row.id,
+      tag: row.tag,
+      name: row.name,
+      color: row.color,
+      leaderToken: row.leader_token,
+    };
   }
 }

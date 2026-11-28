@@ -33,6 +33,8 @@ const net = new NetClient({
   },
   onSnapshot: (snapshot) => game?.handleSnapshot(snapshot),
   onChat: (chat) => game?.handleChat(chat),
+  onGangState: (state) => game?.handleGangState(state),
+  onSafehouseState: (state) => game?.handleSafehouseState(state),
   onError: (error) => {
     game?.handleServerError(error);
     if (error.code === 'server-full') {

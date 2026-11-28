@@ -428,6 +428,34 @@ export const PAY_N_SPRAY = {
   autoTriggerSec: 0.5,
 } as const;
 
+export const GANG_CREATE_COST = 300;
+export const GANG_TAG_MIN = 2;
+export const GANG_TAG_MAX = 4;
+/** Selectable gang emblem colors, shared by the UI swatches and the 3D tag. */
+export const GANG_COLORS: readonly number[] = [
+  0xf0b429, 0xef4444, 0x38bdf8, 0x4bd488, 0xc084fc, 0xf97316,
+];
+
+export const GANG = {
+  maxMembers: 12,
+  /** Chat command prefix routed to the gang channel, e.g. `/g phòng thủ`. */
+  chatCommand: '/g',
+} as const;
+
+export const SAFEHOUSE_CONFIG = {
+  /** Purchase prices ordered from the cheapest (outer districts) to the priciest (center). */
+  prices: [600, 700, 900, 1150, 1500] as readonly number[],
+  count: 5,
+  /** Wanted stars that can be shaken off when resting while evading. */
+  wantedStarsCleared: 2,
+  /** Resting cannot clear stars again before this delay. */
+  wantedCooldownSec: 30,
+  /** Extra reach allowed on top of the safehouse POI radius when interacting. */
+  interactExtraRadius: 0.5,
+  /** Radius around the garage spot used to save a parked personal vehicle. */
+  garageRadius: 7,
+} as const;
+
 export const MISSIONS = {
   robberyRadius: 8,
   robberyDurationSec: 15,

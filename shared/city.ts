@@ -1,4 +1,4 @@
-import { MAX_VEHICLES, WORLD } from './config';
+import { MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
 import type { VehicleType } from './config';
 import { makeAabb, pointInsideAabb } from './math';
 import type { Aabb } from './math';
@@ -39,7 +39,12 @@ export interface SpawnPoint {
   z: number;
 }
 
-export type PoiKind = 'ammu' | 'spray' | 'customs' | 'robbery' | 'delivery';
+export type PoiKind = 'ammu' | 'spray' | 'customs' | 'robbery' | 'delivery' | 'safehouse';
+
+export interface PoiPos {
+  x: number;
+  z: number;
+}
 
 export interface PoiPoint {
   id: number;
@@ -49,6 +54,12 @@ export interface PoiPoint {
   z: number;
   yaw: number;
   radius: number;
+  /** Safehouse-only purchase price. */
+  price?: number;
+  /** Safehouse-only respawn point right outside the door. */
+  spawnPos?: PoiPos;
+  /** Safehouse-only garage spot that stores one personal vehicle. */
+  garagePos?: PoiPos;
 }
 
 export interface CityLayout {
@@ -255,13 +266,14 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
 
   const cappedParking = parking.slice(0, MAX_VEHICLES);
 
-  const pois = generatePois(blocks, colliders);
+  const pois = generatePois(blocks, colliders, size, mulberry32(seed ^ 0x5afe));
 
   const signature = [
     seed,
     buildings.length,
     cappedParking.length,
     pois.length,
+    ...pois.map((p) => `${p.kind}:${Math.round(p.x)}:${Math.round(p.z)}`),
     ...buildings.slice(0, 60).map((b) => `${Math.round(b.x)}:${Math.round(b.z)}:${Math.round(b.h)}`),
   ].join('|');
   const version = hashString(signature).toString(16).padStart(8, '0');
@@ -286,22 +298,16 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
   };
 }
 
-function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
-  const specs: Array<{ kind: PoiKind; name: string; radius: number }> = [
-    { kind: 'ammu', name: 'Ammu-Nation Trung Tâm', radius: 3.5 },
-    { kind: 'spray', name: "Pay 'n' Spray Trung Tâm", radius: 4.5 },
-    { kind: 'robbery', name: 'Tiệm Tạp Hóa 24/7', radius: 3.5 },
-    { kind: 'delivery', name: 'Kho Hàng Lậu Bắc', radius: 3.5 },
-    { kind: 'ammu', name: 'Ammu-Nation Ngoại Ô', radius: 3.5 },
-    { kind: 'spray', name: "Pay 'n' Spray Cảng", radius: 4.5 },
-    { kind: 'robbery', name: 'Cửa Hàng Trang Sức', radius: 3.5 },
-    { kind: 'robbery', name: 'Trạm Xăng Đêm', radius: 3.5 },
-    { kind: 'delivery', name: 'Kho Hàng Lậu Nam', radius: 3.5 },
-    { kind: 'customs', name: 'LS Customs Trung Tâm', radius: 5 },
-    { kind: 'customs', name: 'LS Customs Ngoại Ô', radius: 5 },
-  ];
+interface PoiCandidate {
+  x: number;
+  z: number;
+  yaw: number;
+  dist: number;
+}
 
-  const candidates: Array<{ x: number; z: number; yaw: number; dist: number }> = [];
+/** Open spots on parking lots, parks and building fronts. */
+function poiCandidates(blocks: CityBlock[], colliders: Aabb[]): PoiCandidate[] {
+  const candidates: PoiCandidate[] = [];
   const pushCandidate = (x: number, z: number, yaw: number) => {
     if (colliders.some((box) => pointInsideAabb(x, z, box, 3.2))) return;
     candidates.push({ x, z, yaw, dist: Math.hypot(x, z) });
@@ -323,16 +329,146 @@ function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
       pushCandidate(b.x + b.w * 0.42, b.z, Math.PI / 2);
     }
   }
+  return candidates;
+}
 
+/** Road corners, always clear of buildings — extra supply for safehouse doors. */
+function intersectionCandidates(size: number, colliders: Aabb[]): PoiCandidate[] {
+  const half = size / 2;
+  const pitch = WORLD.blockSize + WORLD.roadWidth;
+  const out: PoiCandidate[] = [];
+  for (let i = 1; i < WORLD.blocksX; i++) {
+    for (let j = 1; j < WORLD.blocksZ; j++) {
+      const x = Math.round((-half + i * pitch + WORLD.roadWidth * 0.5) * 10) / 10;
+      const z = Math.round((-half + j * pitch + WORLD.roadWidth * 0.5) * 10) / 10;
+      if (colliders.some((box) => pointInsideAabb(x, z, box, 3.2))) continue;
+      out.push({ x, z, yaw: 0, dist: Math.hypot(x, z) });
+    }
+  }
+  return out;
+}
+
+function freeSpot(
+  colliders: Aabb[],
+  size: number,
+  x: number,
+  z: number,
+  margin: number,
+): boolean {
+  const limit = size / 2 - 3;
+  if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+  return !colliders.some((box) => pointInsideAabb(x, z, box, margin));
+}
+
+/** Closest candidate to a target distance from downtown, skipping taken spots. */
+function pickNearestTo(
+  pool: PoiCandidate[],
+  target: number,
+  minSeparation: number,
+  used: PoiPos[],
+  taken: PoiPos[],
+): PoiCandidate | null {
+  let best: PoiCandidate | null = null;
+  let bestScore = Infinity;
+  for (const c of pool) {
+    if (used.some((u) => Math.hypot(u.x - c.x, u.z - c.z) < minSeparation)) continue;
+    if (taken.some((u) => Math.hypot(u.x - c.x, u.z - c.z) < minSeparation)) continue;
+    const score = Math.abs(c.dist - target);
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** Picks a walkable door spot and a garage spot clear of buildings for a safehouse. */
+function safehouseSpots(
+  colliders: Aabb[],
+  size: number,
+  x: number,
+  z: number,
+  yaw: number,
+  radius: number,
+): { spawnPos: PoiPos; garagePos: PoiPos } {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw);
+  const rz = -Math.sin(yaw);
+  const spawnOffsets = [
+    [fx * (radius + 2.2), fz * (radius + 2.2)],
+    [-fx * (radius + 2.2), -fz * (radius + 2.2)],
+    [rx * (radius + 2.2), rz * (radius + 2.2)],
+    [0, 0],
+  ];
+  let spawnPos: PoiPos = { x, z };
+  for (const [dx, dz] of spawnOffsets) {
+    if (freeSpot(colliders, size, x + dx, z + dz, 0.9)) {
+      spawnPos = { x: x + dx, z: z + dz };
+      break;
+    }
+  }
+
+  const garageOffsets = [
+    [rx * (radius + 3.4), rz * (radius + 3.4)],
+    [-rx * (radius + 3.4), -rz * (radius + 3.4)],
+    [fx * (radius + 4.2), fz * (radius + 4.2)],
+    [0, 0],
+  ];
+  let garagePos: PoiPos = { x, z };
+  for (const [dx, dz] of garageOffsets) {
+    if (freeSpot(colliders, size, x + dx, z + dz, 1.6)) {
+      garagePos = { x: x + dx, z: z + dz };
+      break;
+    }
+  }
+
+  return {
+    spawnPos: { x: Math.round(spawnPos.x * 10) / 10, z: Math.round(spawnPos.z * 10) / 10 },
+    garagePos: { x: Math.round(garagePos.x * 10) / 10, z: Math.round(garagePos.z * 10) / 10 },
+  };
+}
+
+const SAFEHOUSE_NAMES = [
+  'Căn Hộ Ngoại Ô Tây',
+  'Nhà Kho Ven Sông',
+  'Căn Hộ Khu Cảng',
+  'Nhà Phố Trung Tâm',
+  'Penthouse Quảng Trường',
+];
+
+export function generatePois(
+  blocks: CityBlock[],
+  colliders: Aabb[],
+  size: number,
+  rng: () => number = mulberry32(0),
+): PoiPoint[] {
+  const specs: Array<{ kind: PoiKind; name: string; radius: number }> = [
+    { kind: 'ammu', name: 'Ammu-Nation Trung Tâm', radius: 3.5 },
+    { kind: 'spray', name: "Pay 'n' Spray Trung Tâm", radius: 4.5 },
+    { kind: 'robbery', name: 'Tiệm Tạp Hóa 24/7', radius: 3.5 },
+    { kind: 'delivery', name: 'Kho Hàng Lậu Bắc', radius: 3.5 },
+    { kind: 'ammu', name: 'Ammu-Nation Ngoại Ô', radius: 3.5 },
+    { kind: 'spray', name: "Pay 'n' Spray Cảng", radius: 4.5 },
+    { kind: 'robbery', name: 'Cửa Hàng Trang Sức', radius: 3.5 },
+    { kind: 'robbery', name: 'Trạm Xăng Đêm', radius: 3.5 },
+    { kind: 'delivery', name: 'Kho Hàng Lậu Nam', radius: 3.5 },
+    { kind: 'customs', name: 'LS Customs Trung Tâm', radius: 5 },
+    { kind: 'customs', name: 'LS Customs Ngoại Ô', radius: 5 },
+  ];
+
+  const candidates = poiCandidates(blocks, colliders);
   candidates.sort((a, b) => a.dist - b.dist);
+
   const pois: PoiPoint[] = [];
-  const used: Array<{ x: number; z: number }> = [];
+  const used: PoiPos[] = [];
+  let nextId = 1;
 
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i];
     // Spread central and outer POIs across sorted candidates
     const preferredStart = i < 4 ? 0 : Math.floor(candidates.length * 0.35);
-    let chosen: { x: number; z: number; yaw: number } | null = null;
+    let chosen: PoiCandidate | null = null;
     for (let offset = 0; offset < candidates.length; offset++) {
       const c = candidates[(preferredStart + offset) % candidates.length];
       if (used.every((u) => Math.hypot(u.x - c.x, u.z - c.z) >= 24)) {
@@ -346,7 +482,7 @@ function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
     if (!chosen) continue;
     used.push(chosen);
     pois.push({
-      id: i + 1,
+      id: nextId++,
       kind: spec.kind,
       name: spec.name,
       x: Math.round(chosen.x * 10) / 10,
@@ -355,6 +491,49 @@ function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
       radius: spec.radius,
     });
   }
+
+  const safehouses: Array<{ candidate: PoiCandidate; price: number }> = [];
+  const safehouseCount = Math.min(SAFEHOUSE_CONFIG.count, SAFEHOUSE_CONFIG.prices.length);
+  const safehousePool = [...candidates, ...intersectionCandidates(size, colliders)];
+  // Cheapest safehouse sits in an outer district, the priciest one downtown.
+  const maxRadius = size / 2 - WORLD.roadWidth;
+  for (let slot = 0; slot < safehouseCount; slot++) {
+    const spread = 0.92 - (slot / Math.max(1, safehouseCount - 1)) * 0.82;
+    const target = maxRadius * spread * (0.9 + rng() * 0.2);
+    const chosen = pickNearestTo(
+      safehousePool,
+      target,
+      24,
+      used,
+      safehouses.map((s) => s.candidate),
+    );
+    if (!chosen) continue;
+    used.push(chosen);
+    safehouses.push({
+      candidate: chosen,
+      price: SAFEHOUSE_CONFIG.prices[slot] ?? SAFEHOUSE_CONFIG.prices[0],
+    });
+  }
+  safehouses.sort((a, b) => a.price - b.price);
+
+  for (let i = 0; i < safehouses.length; i++) {
+    const { candidate, price } = safehouses[i];
+    const radius = 4;
+    const spots = safehouseSpots(colliders, size, candidate.x, candidate.z, candidate.yaw, radius);
+    pois.push({
+      id: nextId++,
+      kind: 'safehouse',
+      name: SAFEHOUSE_NAMES[i] ?? `Nhà An Toàn ${i + 1}`,
+      x: Math.round(candidate.x * 10) / 10,
+      z: Math.round(candidate.z * 10) / 10,
+      yaw: candidate.yaw,
+      radius,
+      price,
+      spawnPos: spots.spawnPos,
+      garagePos: spots.garagePos,
+    });
+  }
+
   return pois;
 }
 

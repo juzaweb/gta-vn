@@ -1,4 +1,4 @@
-import type { FreemodeEventState, MissionSnapshot } from '../../shared/protocol';
+import type { FreemodeEventState, GangBadge, MissionSnapshot } from '../../shared/protocol';
 
 export interface HudState {
   hp: number;
@@ -34,6 +34,7 @@ export interface HudState {
   clock: string;
   weatherLabel: string;
   weatherIcon: string;
+  gang?: GangBadge | null;
 }
 
 export interface ScoreRow {
@@ -41,6 +42,8 @@ export interface ScoreRow {
   kills: number;
   deaths: number;
   self: boolean;
+  tag?: string;
+  color?: number;
 }
 
 const TEMPLATE = /* html */ `
@@ -86,7 +89,7 @@ const TEMPLATE = /* html */ `
     <div class="hud-interact" data-el="interact"></div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
-      <div class="hud-name" data-el="playername">Tài xế</div>
+      <div class="hud-name"><span class="hud-gang" data-el="gangtag"></span><span data-el="playername">Tài xế</span></div>
       <div class="hud-armor"><div class="hud-armor-fill" data-el="armorfill"></div><span data-el="armor">0</span></div>
       <div class="hud-health"><div class="hud-health-fill" data-el="healthfill"></div><span data-el="health">100</span></div>
       <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
@@ -106,7 +109,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · B băng đảng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -146,6 +149,7 @@ export class Hud {
   private readonly wantedStars: HTMLElement[];
   private readonly killfeed: HTMLElement;
   private readonly nameEl: HTMLElement;
+  private readonly gangTagEl: HTMLElement;
   private readonly armorBox: HTMLElement;
   private readonly armorFill: HTMLElement;
   private readonly armorEl: HTMLElement;
@@ -207,6 +211,7 @@ export class Hud {
     this.wantedStars = Array.from(this.wantedEl.querySelectorAll('span'));
     this.killfeed = el(hud, 'killfeed');
     this.nameEl = el(hud, 'playername');
+    this.gangTagEl = el(hud, 'gangtag');
     const armorBox = hud.querySelector('.hud-armor');
     if (!(armorBox instanceof HTMLElement)) throw new Error('Thiếu hud-armor');
     this.armorBox = armorBox;
@@ -322,6 +327,14 @@ export class Hud {
       this.wantedStars[i].classList.toggle('active', i < state.wanted);
     }
 
+    if (state.gang) {
+      this.gangTagEl.textContent = `[${state.gang.tag}]`;
+      this.gangTagEl.style.color = `#${(state.gang.color & 0xffffff).toString(16).padStart(6, '0')}`;
+      this.gangTagEl.classList.add('visible');
+    } else {
+      this.gangTagEl.classList.remove('visible');
+    }
+
     if (state.mission) {
       this.missionBox.classList.add('visible');
       this.missionTitle.textContent =
@@ -412,7 +425,14 @@ export class Hud {
       const tr = document.createElement('tr');
       if (row.self) tr.classList.add('self');
       const name = document.createElement('td');
-      name.textContent = row.name;
+      if (row.tag) {
+        const tag = document.createElement('span');
+        tag.className = 'score-tag';
+        tag.textContent = `[${row.tag}] `;
+        tag.style.color = `#${((row.color ?? 0xffffff) & 0xffffff).toString(16).padStart(6, '0')}`;
+        name.appendChild(tag);
+      }
+      name.appendChild(document.createTextNode(row.name));
       const kills = document.createElement('td');
       kills.textContent = String(row.kills);
       const deaths = document.createElement('td');

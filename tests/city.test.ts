@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity, getCity, isPositionFree } from '../shared/city';
+import { SAFEHOUSE_CONFIG } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 
 describe('city generator', () => {
@@ -80,5 +81,45 @@ describe('city generator', () => {
       expect(isPositionFree(layout, poi.x, poi.z, 0.8)).toBe(true);
       expect(poi.radius).toBeGreaterThan(3);
     }
+  });
+
+  it('places five uniquely priced safehouses clear of buildings', () => {
+    for (const seed of [1337, 4242, 99, 555]) {
+      const layout = generateCity(seed);
+      const safehouses = layout.pois.filter((p) => p.kind === 'safehouse');
+      expect(safehouses).toHaveLength(SAFEHOUSE_CONFIG.count);
+
+      const prices = safehouses.map((p) => p.price);
+      expect(new Set(prices).size).toBe(safehouses.length);
+      for (const price of prices) {
+        expect(price).toBeGreaterThanOrEqual(SAFEHOUSE_CONFIG.prices[0]);
+        expect(price).toBeLessThanOrEqual(SAFEHOUSE_CONFIG.prices[SAFEHOUSE_CONFIG.prices.length - 1]);
+      }
+
+      for (const safehouse of safehouses) {
+        expect(safehouse.spawnPos).toBeDefined();
+        expect(safehouse.garagePos).toBeDefined();
+        expect(safehouse.radius).toBeGreaterThan(0);
+        expect(isPositionFree(layout, safehouse.x, safehouse.z, 0.5)).toBe(true);
+        expect(isPositionFree(layout, safehouse.spawnPos!.x, safehouse.spawnPos!.z, 0.5)).toBe(true);
+        expect(isPositionFree(layout, safehouse.garagePos!.x, safehouse.garagePos!.z, 0.5)).toBe(true);
+      }
+
+      for (let i = 0; i < safehouses.length; i++) {
+        for (let j = i + 1; j < safehouses.length; j++) {
+          const gap = Math.hypot(
+            safehouses[i].x - safehouses[j].x,
+            safehouses[i].z - safehouses[j].z,
+          );
+          expect(gap).toBeGreaterThanOrEqual(20);
+        }
+      }
+    }
+  });
+
+  it('keeps POI ids unique after adding safehouses', () => {
+    const layout = generateCity(1337);
+    const ids = layout.pois.map((poi) => poi.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

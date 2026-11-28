@@ -3,6 +3,7 @@ import { NEON_COLORS } from '../shared/config';
 import {
   parseClientMessage,
   sanitizeChat,
+  sanitizeGangTag,
   sanitizeName,
 } from '../shared/protocol';
 
@@ -139,6 +140,64 @@ describe('protocol validation', () => {
 
     expect(parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'spoiler' })).ok).toBe(false);
     expect(parseClientMessage(JSON.stringify({ t: 'tune' })).ok).toBe(false);
+  });
+});
+
+describe('gang and safehouse messages', () => {
+  it('accepts valid gang create/join/leave/kick messages', () => {
+    const create = parseClientMessage(
+      JSON.stringify({ t: 'gang', action: 'create', tag: 'vns', name: 'Băng Sài Gòn', color: 0xf0b429 }),
+    );
+    expect(create.ok).toBe(true);
+    if (create.ok && create.msg.t === 'gang') {
+      expect(create.msg.tag).toBe('VNS');
+      expect(create.msg.name).toBe('Băng Sài Gòn');
+      expect(create.msg.color).toBe(0xf0b429);
+    }
+
+    const bare = parseClientMessage(JSON.stringify({ t: 'gang', action: 'create', tag: 'AB' }));
+    expect(bare.ok).toBe(true);
+    if (bare.ok && bare.msg.t === 'gang') {
+      expect(bare.msg.tag).toBe('AB');
+      expect(bare.msg.color).toBeUndefined();
+    }
+
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'join', tag: 'G1' })).ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'leave' })).ok).toBe(true);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'gang', action: 'kick', tag: 'G1', target: 7 })).ok,
+    ).toBe(true);
+  });
+
+  it('rejects malformed gang messages', () => {
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'explode', tag: 'AB' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'create', tag: 'A' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'create', tag: 'TOOLONG' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'join', tag: 'a b' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'gang', action: 'kick', tag: 'AB' })).ok).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'gang', action: 'create', tag: 'AB', color: 'gold' })).ok,
+    ).toBe(false);
+  });
+
+  it('validates safehouse actions and poi ids', () => {
+    expect(parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'buy', poi: 10 })).ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'rest', poi: 11 })).ok).toBe(true);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'spawn_toggle', poi: 12 })).ok,
+    ).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'sell', poi: 10 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'buy', poi: 0 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'safehouse', action: 'buy' })).ok).toBe(false);
+  });
+
+  it('normalizes gang tags for display', () => {
+    expect(sanitizeGangTag('vns')).toBe('VNS');
+    expect(sanitizeGangTag(' ab9 ')).toBe('AB9');
+    expect(sanitizeGangTag('a')).toBeNull();
+    expect(sanitizeGangTag('TOOLONG')).toBeNull();
+    expect(sanitizeGangTag('A-B')).toBeNull();
+    expect(sanitizeGangTag(42)).toBeNull();
   });
 });
 

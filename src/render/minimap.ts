@@ -6,6 +6,8 @@ export interface MinimapPlayer {
   z: number;
   self: boolean;
   dead: boolean;
+  /** Gang emblem color, drawn as an outline around a teammate dot. */
+  gangColor?: number;
 }
 
 export interface MinimapVehicle {
@@ -25,7 +27,20 @@ export interface MinimapMissionTarget {
   kind: 'robbery' | 'delivery';
 }
 
+export interface MinimapSafehouse {
+  x: number;
+  z: number;
+  owned: boolean;
+  shared: boolean;
+  spawn: boolean;
+}
+
 const VIEW_RADIUS = 85;
+const SAFEHOUSE_COLOR = '#4bd488';
+
+function colorToCss(color: number): string {
+  return `#${(color & 0xffffff).toString(16).padStart(6, '0')}`;
+}
 
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -50,6 +65,7 @@ export class MinimapRenderer {
     pois: readonly PoiPoint[] = [],
     missionTarget: MinimapMissionTarget | null = null,
     freemodeEvent: FreemodeEventState | null = null,
+    safehouses: readonly MinimapSafehouse[] = [],
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -93,7 +109,10 @@ export class MinimapRenderer {
               ? '#9b5de5'
               : poi.kind === 'robbery'
                 ? '#f0b429'
-                : '#ff7b00';
+                : poi.kind === 'safehouse'
+                  ? SAFEHOUSE_COLOR
+                  : '#ff7b00';
+      if (poi.kind === 'safehouse') continue;
       const label =
         poi.kind === 'ammu'
           ? 'A'
@@ -120,16 +139,67 @@ export class MinimapRenderer {
 
     for (const player of players) {
       if (player.self) continue;
-      if (Math.abs(player.x - self.x) > VIEW_RADIUS || Math.abs(player.z - self.z) > VIEW_RADIUS) {
+      const outside =
+        Math.abs(player.x - self.x) > VIEW_RADIUS || Math.abs(player.z - self.z) > VIEW_RADIUS;
+      if (outside) {
+        // Gang mates stay visible from anywhere via a clamped rim marker.
+        if (player.gangColor === undefined || player.dead) continue;
+        const dx = player.x - self.x;
+        const dz = player.z - self.z;
+        const dist = Math.hypot(dx, dz);
+        const ratio = dist > 0.001 ? (VIEW_RADIUS - 5) / dist : 0;
+        const ex = self.x + dx * ratio;
+        const ez = self.z + dz * ratio;
+        ctx.fillStyle = colorToCss(player.gangColor);
+        ctx.beginPath();
+        ctx.arc(ex, ez, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 12, 16, 0.85)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
         continue;
       }
       ctx.fillStyle = player.dead ? 'rgba(140, 145, 150, 0.6)' : '#e8503a';
       ctx.beginPath();
       ctx.arc(player.x, player.z, 2.6, 0, Math.PI * 2);
       ctx.fill();
+      if (player.gangColor !== undefined && !player.dead) {
+        ctx.strokeStyle = colorToCss(player.gangColor);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(player.x, player.z, 4.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.8)';
       ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(player.x, player.z, 2.6, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    for (const house of safehouses) {
+      ctx.fillStyle = house.owned ? SAFEHOUSE_COLOR : house.shared ? '#8fe6b0' : '#7d8a95';
+      const s = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(house.x, house.z - s);
+      ctx.lineTo(house.x + s, house.z);
+      ctx.lineTo(house.x + s * 0.62, house.z);
+      ctx.lineTo(house.x + s * 0.62, house.z + s * 0.8);
+      ctx.lineTo(house.x - s * 0.62, house.z + s * 0.8);
+      ctx.lineTo(house.x - s * 0.62, house.z);
+      ctx.lineTo(house.x - s, house.z);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      if (house.spawn) {
+        ctx.strokeStyle = SAFEHOUSE_COLOR;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(house.x, house.z, s + 2.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     const sirenRed = Math.floor(performance.now() / 220) % 2 === 0;

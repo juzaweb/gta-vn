@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { generateCity } from '../shared/city';
 import {
+  GANG_COLORS,
+  GANG_CREATE_COST,
   NITRO,
   PLAYER,
   POLICE,
+  SAFEHOUSE_CONFIG,
   TUNING_ARMOR_HP_MULTIPLIER,
   TUNING_COSTS,
   VEHICLES,
@@ -908,6 +911,297 @@ describe('game room', () => {
     expect(racer.money).toBe(before + 350);
     expect(room.events.some((e) => e.k === 'event_msg')).toBe(true);
     store.close();
+  });
+});
+
+describe('gangs and safehouses', () => {
+  it('creates, joins and leaves a gang with persisted membership', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-gangs-'));
+    const file = path.join(dir, 'gangs.db');
+    try {
+      const store = new ProfileStore(file);
+      const room = new GameRoom(store);
+      const leader = room.addPlayer(fakeConnection([]), TOKEN_A, 'Thủ Lĩnh');
+      const recruit = room.addPlayer(fakeConnection([]), TOKEN_B, 'Lính Mới');
+      leader.money = GANG_CREATE_COST;
+
+      room.handleGang(leader, { t: 'gang', action: 'create', tag: 'vns', color: GANG_COLORS[1] });
+      expect(leader.gangTag).toBe('VNS');
+      expect(leader.gangColor).toBe(GANG_COLORS[1]);
+      expect(leader.gangLeader).toBe(true);
+      expect(leader.money).toBe(0);
+
+      // Duplicate tags are rejected and never charge the player.
+      const second = room.addPlayer(fakeConnection([]), 'cccccccccccccccccccc', 'Kẻ Trộm Tag');
+      second.money = GANG_CREATE_COST;
+      room.handleGang(second, { t: 'gang', action: 'create', tag: 'VNS' });
+      expect(second.gangTag).toBeNull();
+      expect(second.money).toBe(GANG_CREATE_COST);
+
+      room.handleGang(recruit, { t: 'gang', action: 'join', tag: 'vns' });
+      expect(recruit.gangId).toBe(leader.gangId);
+      expect(recruit.gangLeader).toBe(false);
+
+      const snapshot = room.gangSnapshotFor(leader);
+      expect(snapshot?.tag).toBe('VNS');
+      expect(snapshot?.members).toHaveLength(2);
+      room.saveAll();
+
+      // Both membership rows and the gang survive a full server restart.
+      const reopened = new ProfileStore(file);
+      expect(reopened.findGangByTag('VNS')?.leaderToken).toBe(TOKEN_A);
+      expect(reopened.findGangByMember(TOKEN_B)?.tag).toBe('VNS');
+      expect(reopened.countGangMembers(leader.gangId!)).toBe(2);
+
+      const restarted = new GameRoom(reopened);
+      const returning = restarted.addPlayer(fakeConnection([]), TOKEN_B, 'Lính Mới');
+      expect(returning.gangTag).toBe('VNS');
+      expect(restarted.gangSnapshotFor(returning)?.members).toHaveLength(1);
+      reopened.close();
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lets the leader kick members and disbands the crew when the leader leaves', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const leader = room.addPlayer(fakeConnection([]), TOKEN_A, 'Thủ Lĩnh');
+    const member = room.addPlayer(fakeConnection([]), TOKEN_B, 'Thành Viên');
+    const outsider = room.addPlayer(fakeConnection([]), 'cccccccccccccccccccc', 'Người Ngoài');
+    leader.money = GANG_CREATE_COST;
+
+    room.handleGang(leader, { t: 'gang', action: 'create', tag: 'K9' });
+    room.handleGang(member, { t: 'gang', action: 'join', tag: 'K9' });
+
+    // Members cannot kick their leader, and outsiders cannot be kicked.
+    room.handleGang(member, { t: 'gang', action: 'kick', tag: 'K9', target: leader.id });
+    expect(leader.gangTag).toBe('K9');
+    room.handleGang(leader, { t: 'gang', action: 'kick', tag: 'K9', target: outsider.id });
+    expect(outsider.gangTag).toBeNull();
+
+    room.handleGang(leader, { t: 'gang', action: 'kick', tag: 'K9', target: member.id });
+    expect(member.gangTag).toBeNull();
+    expect(room.gangSnapshotFor(leader)?.members).toHaveLength(1);
+
+    room.handleGang(member, { t: 'gang', action: 'join', tag: 'K9' });
+    room.handleGang(leader, { t: 'gang', action: 'leave' });
+    expect(leader.gangTag).toBeNull();
+    expect(member.gangTag).toBeNull();
+    expect(room.gangSnapshotFor(member)).toBeNull();
+    expect(store.findGangByTag('K9')).toBeNull();
+    store.close();
+  });
+
+  it('blocks friendly-fire between gang mates but not against outsiders', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 1000;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Xạ Thủ');
+    const mate = room.addPlayer(fakeConnection([]), TOKEN_B, 'Đồng Đội');
+    const outsider = room.addPlayer(fakeConnection([]), 'cccccccccccccccccccc', 'Người Lạ');
+    shooter.money = GANG_CREATE_COST;
+
+    room.handleGang(shooter, { t: 'gang', action: 'create', tag: 'VNS' });
+    room.handleGang(mate, { t: 'gang', action: 'join', tag: 'VNS' });
+
+    shooter.move.yaw = 0;
+    shooter.move.x = 0;
+    shooter.move.z = 40;
+    mate.move.x = 0;
+    mate.move.z = 36;
+    outsider.move.x = 22;
+    outsider.move.z = 22;
+
+    for (let i = 0; i < 5; i++) {
+      clock += 0.4;
+      room.handleShoot(shooter, 0, 0);
+    }
+    expect(mate.dead).toBe(false);
+    expect(mate.hp).toBe(PLAYER.maxHealth);
+    expect(shooter.wanted).toBe(0);
+
+    // Explosion splash follows the same friendly-fire guard.
+    mate.hp = PLAYER.maxHealth;
+    outsider.hp = PLAYER.maxHealth;
+    const blast = [...room.vehicles.values()][0];
+    blast.hp = 1;
+    blast.car.x = mate.move.x + 1.5;
+    blast.car.z = mate.move.z;
+    blast.driverId = null;
+    outsider.move.x = blast.car.x + 2;
+    outsider.move.z = blast.car.z;
+    room.damageVehicle(blast, blast.hp, shooter, clock);
+    expect(mate.hp).toBe(PLAYER.maxHealth);
+    expect(outsider.hp).toBeLessThan(PLAYER.maxHealth);
+    store.close();
+  });
+
+  it('routes /g chat only to gang members', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 5000;
+    const room = new GameRoom(store, () => clock);
+    const outbox: ServerMessage[] = [];
+    const leader = room.addPlayer(fakeConnection(outbox), TOKEN_A, 'Đầu Đàn');
+    const outsiderMessages: ServerMessage[] = [];
+    const outsider = room.addPlayer(fakeConnection(outsiderMessages), TOKEN_B, 'Ngoài Cuộc');
+    leader.money = GANG_CREATE_COST;
+    leader.lastChatAt = 0;
+
+    room.handleGang(leader, { t: 'gang', action: 'create', tag: 'VNS' });
+    room.handleChat(leader, '/g giữ vị trí nhà an toàn');
+
+    const gangChat = outbox.filter((message) => message.t === 'chat');
+    expect(gangChat).toHaveLength(1);
+    if (gangChat[0].t === 'chat') {
+      expect(gangChat[0].text).toBe('giữ vị trí nhà an toàn');
+      expect(gangChat[0].name).toContain('[VNS]');
+    }
+    expect(outsiderMessages.some((message) => message.t === 'chat')).toBe(false);
+
+    // Normal chat still reaches everybody.
+    clock += 2;
+    outsider.lastChatAt = 0;
+    room.handleChat(outsider, 'chào thành phố');
+    expect(outbox.some((message) => message.t === 'chat' && message.text === 'chào thành phố')).toBe(
+      true,
+    );
+    store.close();
+  });
+
+  it('buys a safehouse once, rests there and respawns at its door', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 10_000;
+    const room = new GameRoom(store, () => clock);
+    const buyer = room.addPlayer(fakeConnection([]), TOKEN_A, 'Chủ Nhà');
+    const rival = room.addPlayer(fakeConnection([]), TOKEN_B, 'Kẻ Tranh Mua');
+    const house = room.city.pois.find((poi) => poi.kind === 'safehouse')!;
+    const price = house.price!;
+    buyer.money = price + 500;
+    rival.money = price + 500;
+
+    buyer.move.x = house.x;
+    buyer.move.z = house.z;
+    room.handleSafehouse(buyer, 'buy', house.id);
+    expect(buyer.money).toBe(500);
+    expect(room.safehouseStatesFor(buyer).find((s) => s.poi === house.id)?.owned).toBe(true);
+
+    // A second buyer cannot complete the purchase and is not charged.
+    rival.move.x = house.x;
+    rival.move.z = house.z;
+    room.handleSafehouse(rival, 'buy', house.id);
+    expect(rival.money).toBe(price + 500);
+    expect(room.safehouseStatesFor(rival).find((s) => s.poi === house.id)?.owned).toBe(false);
+
+    // Resting at a safehouse that is not yours is refused.
+    buyer.hp = 20;
+    rival.hp = 20;
+    room.handleSafehouse(rival, 'rest', house.id);
+    expect(rival.hp).toBe(20);
+
+    // Resting refills health and ammo at your own safehouse.
+    buyer.wanted = 2;
+    buyer.evading = true;
+    buyer.safehouseCooldownUntil = 0;
+    const ammoBefore = buyer.loadout.reloadEnd;
+    room.handleSafehouse(buyer, 'rest', house.id);
+    expect(buyer.hp).toBe(PLAYER.maxHealth);
+    expect(buyer.wanted).toBe(0);
+    expect(buyer.loadout.reloadEnd).toBeLessThanOrEqual(ammoBefore);
+
+    // A nearby parked car is recorded in the garage, then restored on respawn.
+    const parked = [...room.vehicles.values()].find(
+      (vehicle) => !vehicle.wrecked && vehicle.spawnSpot,
+    )!;
+    const garage = house.garagePos!;
+    parked.car.x = garage.x;
+    parked.car.z = garage.z;
+    parked.car.yaw = 0;
+    const parkedType = parked.type;
+    room.handleSafehouse(buyer, 'rest', house.id);
+    const savedState = room.safehouseStatesFor(buyer).find((s) => s.poi === house.id)!;
+    expect(savedState.savedVehicle).toBe(VEHICLES[parkedType].index);
+
+    // Gang mates may share the safehouse; outsiders cannot.
+    buyer.money = GANG_CREATE_COST;
+    room.handleGang(buyer, { t: 'gang', action: 'create', tag: 'VNS' });
+    room.handleGang(rival, { t: 'gang', action: 'join', tag: 'VNS' });
+    rival.hp = 30;
+    room.handleSafehouse(rival, 'rest', house.id);
+    expect(rival.hp).toBe(PLAYER.maxHealth);
+    expect(room.safehouseStatesFor(rival).find((s) => s.poi === house.id)?.shared).toBe(true);
+
+    // Death respawns the owner at the safehouse door instead of a random spawn.
+    buyer.spawnSafehouse = house.id;
+    room.damageFromCop(-1, buyer, 500, 0);
+    expect(buyer.dead).toBe(true);
+    clock += PLAYER.respawnDelay + 0.1;
+    room.tick();
+    expect(buyer.dead).toBe(false);
+    expect(buyer.move.x).toBeCloseTo(house.spawnPos!.x, 1);
+    expect(buyer.move.z).toBeCloseTo(house.spawnPos!.z, 1);
+    const restored = [...room.vehicles.values()].find(
+      (vehicle) =>
+        vehicle.type === parkedType &&
+        Math.hypot(vehicle.car.x - garage.x, vehicle.car.z - garage.z) < 1,
+    );
+    expect(restored).toBeDefined();
+    store.close();
+  });
+
+  it('keeps the wanted cooldown active for thirty seconds after resting', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 20_000;
+    const room = new GameRoom(store, () => clock);
+    const owner = room.addPlayer(fakeConnection([]), TOKEN_A, 'Ẩn Náu');
+    const house = room.city.pois.find((poi) => poi.kind === 'safehouse')!;
+    owner.money = house.price!;
+    owner.move.x = house.x;
+    owner.move.z = house.z;
+    room.handleSafehouse(owner, 'buy', house.id);
+
+    owner.wanted = 2;
+    owner.evading = true;
+    room.handleSafehouse(owner, 'rest', house.id);
+    expect(owner.wanted).toBe(0);
+    const state = room.safehouseStatesFor(owner).find((s) => s.poi === house.id)!;
+    expect(state.cooldown).toBe(SAFEHOUSE_CONFIG.wantedCooldownSec);
+
+    // Stars raised inside the cooldown window are not shaken off.
+    owner.wanted = 2;
+    owner.evading = true;
+    clock += 5;
+    room.handleSafehouse(owner, 'rest', house.id);
+    expect(owner.wanted).toBe(2);
+
+    // Once the cooldown elapses, resting clears stars again.
+    clock += SAFEHOUSE_CONFIG.wantedCooldownSec;
+    room.handleSafehouse(owner, 'rest', house.id);
+    expect(owner.wanted).toBe(0);
+    store.close();
+  });
+
+  it('persists safehouse ownership across a new store instance', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-safehouse-'));
+    const file = path.join(dir, 'world.db');
+    try {
+      const store = new ProfileStore(file);
+      const house = generateCity().pois.find((poi) => poi.kind === 'safehouse')!;
+      expect(store.buySafehouse(house.id, TOKEN_A)).toBe(true);
+      expect(store.buySafehouse(house.id, TOKEN_B)).toBe(false);
+      store.saveSafehouseVehicle(house.id, TOKEN_A, 'sport', 2);
+      store.close();
+
+      const reopened = new ProfileStore(file);
+      const stored = reopened.findSafehouse(house.id);
+      expect(stored?.ownerToken).toBe(TOKEN_A);
+      expect(stored?.savedVehicleType).toBe('sport');
+      expect(stored?.savedVehicleColor).toBe(2);
+      reopened.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

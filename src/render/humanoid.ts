@@ -23,6 +23,8 @@ export class Humanoid {
   private phase = 0;
   private dead = false;
   private name = '';
+  private tag = '';
+  private tagColor = 0xffffff;
   private disposables: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture> = [];
 
   constructor(skin: number) {
@@ -269,6 +271,14 @@ export class Humanoid {
     this.drawName();
   }
 
+  /** Gang tag drawn before the name, e.g. `[VNS] Tài Xế`. */
+  setGangTag(tag: string, color: number): void {
+    if (this.tag === tag && this.tagColor === color) return;
+    this.tag = tag;
+    this.tagColor = color;
+    this.drawName();
+  }
+
   setNameVisible(visible: boolean): void {
     this.nameSprite.visible = visible && !this.dead;
   }
@@ -277,19 +287,40 @@ export class Humanoid {
     const ctx = this.nameCanvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, this.nameCanvas.width, this.nameCanvas.height);
-    const name = this.name;
-    if (name) {
-      const text = name.slice(0, 16);
-      ctx.font = 'bold 30px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const width = Math.min(244, ctx.measureText(text).width + 28);
-      ctx.fillStyle = 'rgba(10, 14, 20, 0.62)';
-      this.roundRect(ctx, 128 - width / 2, 8, width, 46, 12);
-      ctx.fill();
-      ctx.fillStyle = '#f7f3e8';
-      ctx.fillText(text, 128, 32);
+    const name = this.name.slice(0, 16);
+    if (!name && !this.tag) {
+      this.nameTexture.needsUpdate = true;
+      return;
     }
+
+    const tagText = this.tag ? `[${this.tag}]` : '';
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const tagWidth = tagText ? ctx.measureText(tagText).width + 8 : 0;
+    const nameWidth = ctx.measureText(name).width;
+    const padding = 28;
+    const width = Math.min(244, tagWidth + nameWidth + padding);
+    const x = 128 - width / 2;
+
+    ctx.fillStyle = this.tag ? 'rgba(10, 14, 20, 0.82)' : 'rgba(10, 14, 20, 0.62)';
+    this.roundRect(ctx, x, 8, width, 46, 12);
+    ctx.fill();
+    if (this.tag) {
+      ctx.strokeStyle = `#${(this.tagColor & 0xffffff).toString(16).padStart(6, '0')}`;
+      ctx.lineWidth = 2;
+      this.roundRect(ctx, x, 8, width, 46, 12);
+      ctx.stroke();
+    }
+
+    let textX = x + padding / 2;
+    if (tagText) {
+      ctx.fillStyle = `#${(this.tagColor & 0xffffff).toString(16).padStart(6, '0')}`;
+      ctx.fillText(tagText, textX, 32);
+      textX += tagWidth;
+    }
+    ctx.fillStyle = '#f7f3e8';
+    ctx.fillText(name, textX, 32);
     this.nameTexture.needsUpdate = true;
   }
 

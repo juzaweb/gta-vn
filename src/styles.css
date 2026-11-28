@@ -437,6 +437,20 @@ body {
   font-weight: 700;
   letter-spacing: 0.02em;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.hud-gang {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  display: none;
+  white-space: nowrap;
+}
+
+.hud-gang.visible {
+  display: inline;
 }
 
 .hud-health {
@@ -1298,4 +1312,271 @@ body {
 .hud-event-meta {
   font-size: 11.5px;
   color: #cdd7e3;
+}
+
+.score-tag {
+  font-weight: 800;
+}
+
+.gang-overlay,
+.safehouse-overlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 9, 14, 0.62);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.gang-overlay {
+  z-index: 42;
+}
+
+.safehouse-overlay {
+  z-index: 41;
+}
+
+.gang-overlay.visible,
+.safehouse-overlay.visible {
+  display: flex;
+}
+
+.gang-card {
+  width: min(560px, 94vw);
+  background: rgba(15, 20, 28, 0.97);
+  border: 1px solid rgba(75, 212, 136, 0.45);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+  color: #eef2f7;
+}
+
+.gang-header,
+.safehouse-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.gang-title,
+.safehouse-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #4bd488;
+}
+
+.gang-sub,
+.safehouse-sub {
+  font-size: 11px;
+  color: rgba(200, 209, 219, 0.7);
+  margin-top: 2px;
+}
+
+.gang-current,
+.safehouse-money {
+  font-size: 18px;
+  font-weight: 800;
+  color: #9fe6b0;
+  white-space: nowrap;
+}
+
+.gang-body {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 16px;
+}
+
+.gang-form.hidden {
+  display: none;
+}
+
+.gang-label {
+  display: block;
+  margin: 8px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.gang-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.gang-input:focus {
+  border-color: rgba(75, 212, 136, 0.65);
+}
+
+.gang-swatches {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gang-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.gang-swatch.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
+}
+
+.gang-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.gang-button,
+.safehouse-button {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.gang-button:hover:not(:disabled),
+.safehouse-button:hover:not(:disabled) {
+  background: rgba(75, 212, 136, 0.16);
+  border-color: rgba(75, 212, 136, 0.55);
+}
+
+.gang-button:disabled,
+.safehouse-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gang-button.primary,
+.safehouse-button.primary {
+  background: linear-gradient(180deg, #56e397, #2fa96a);
+  border-color: rgba(75, 212, 136, 0.75);
+  color: #08160f;
+}
+
+.gang-button.danger {
+  margin-top: 10px;
+  border-color: rgba(239, 106, 82, 0.5);
+}
+
+.gang-button.danger:hover:not(:disabled) {
+  background: rgba(239, 106, 82, 0.18);
+  border-color: rgba(239, 106, 82, 0.75);
+}
+
+.gang-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 92px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gang-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.gang-kick {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 106, 82, 0.5);
+  background: transparent;
+  color: #ff9c8c;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gang-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-style: italic;
+}
+
+.gang-status {
+  margin-top: 12px;
+  min-height: 18px;
+  font-size: 12px;
+  color: #8fe6b0;
+}
+
+.gang-status[data-kind='bad'] {
+  color: #ff8e7a;
+}
+
+.safehouse-card {
+  width: min(440px, 92vw);
+  background: rgba(15, 20, 28, 0.97);
+  border: 1px solid rgba(75, 212, 136, 0.5);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+  color: #eef2f7;
+}
+
+.safehouse-meta {
+  font-size: 12.5px;
+  color: #cdd7e3;
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.safehouse-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.safehouse-button.hidden {
+  display: none;
+}
+
+.safehouse-hint {
+  margin-top: 12px;
+  font-size: 11px;
+  color: rgba(154, 165, 177, 0.7);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .gang-body {
+    grid-template-columns: 1fr;
+  }
 }

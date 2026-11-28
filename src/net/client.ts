@@ -3,7 +3,11 @@ import type {
   ChatMessage,
   ClientMessage,
   ErrorMessage,
+  GangAction,
+  GangStateMessage,
   InputMessage,
+  SafehouseAction,
+  SafehouseStateMessage,
   ServerMessage,
   ShopItem,
   SnapshotMessage,
@@ -12,12 +16,22 @@ import type {
 
 export type NetStatus = 'idle' | 'connecting' | 'online' | 'reconnecting' | 'offline';
 
+export interface GangRequest {
+  action: GangAction;
+  tag?: string;
+  name?: string;
+  color?: number;
+  target?: number;
+}
+
 export interface NetHandlers {
   onWelcome(welcome: WelcomeMessage): void;
   onSnapshot(snapshot: SnapshotMessage): void;
   onChat(chat: ChatMessage): void;
   onError(error: ErrorMessage): void;
   onStatus(status: NetStatus): void;
+  onGangState(state: GangStateMessage): void;
+  onSafehouseState(state: SafehouseStateMessage): void;
 }
 
 const PING_INTERVAL = 3000;
@@ -108,6 +122,12 @@ export class NetClient {
         this.handlers.onError(message);
         if (message.code === 'server-full') this.closedByUser = true;
         break;
+      case 'gang_state':
+        this.handlers.onGangState(message);
+        break;
+      case 'safehouse_state':
+        this.handlers.onSafehouseState(message);
+        break;
       case 'pong': {
         const rtt = Math.max(0, performance.now() - message.ts);
         this.latency = this.latency === 0 ? rtt : this.latency * 0.8 + rtt * 0.2;
@@ -184,6 +204,14 @@ export class NetClient {
 
   sendTune(upgrade: TuningItem, neon?: number): void {
     this.send(neon === undefined ? { t: 'tune', upgrade } : { t: 'tune', upgrade, neon });
+  }
+
+  sendGang(request: GangRequest): void {
+    this.send({ t: 'gang', ...request });
+  }
+
+  sendSafehouse(action: SafehouseAction, poi: number): void {
+    this.send({ t: 'safehouse', action, poi });
   }
 
   disconnect(): void {

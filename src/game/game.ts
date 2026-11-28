@@ -29,14 +29,18 @@ import type {
   ErrorMessage,
   FreemodeEventState,
   GameEvent,
+  GangSnapshot,
+  GangStateMessage,
   InputMessage,
   RosterEntry,
+  SafehouseState,
+  SafehouseStateMessage,
   SelfSnapshot,
   SnapshotMessage,
   VehicleRow,
   WelcomeMessage,
 } from '../../shared/protocol';
-import type { NetClient, NetStatus } from '../net/client';
+import type { GangRequest, NetClient, NetStatus } from '../net/client';
 import { SnapshotTimeline } from '../net/interpolation';
 import { Predictor } from '../net/prediction';
 import { CarVisual } from '../render/car';
@@ -45,12 +49,19 @@ import type { CityRender } from '../render/city';
 import { Effects } from '../render/effects';
 import { Humanoid } from '../render/humanoid';
 import { MinimapRenderer } from '../render/minimap';
-import type { MinimapCop, MinimapPlayer, MinimapVehicle } from '../render/minimap';
+import type {
+  MinimapCop,
+  MinimapPlayer,
+  MinimapSafehouse,
+  MinimapVehicle,
+} from '../render/minimap';
 import { createScene } from '../render/scene';
 import type { SceneBundle } from '../render/scene';
 import { ChatUI } from '../ui/chat';
+import { GangUI } from '../ui/gang';
 import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
+import { SafehouseDialogUI } from '../ui/safehouse';
 import { ShopUI } from '../ui/shop';
 import { TuneUI } from '../ui/tune';
 import { GameAudio, RADIO_CHANNELS } from './audio';
@@ -76,6 +87,8 @@ export class Game {
   private readonly chat: ChatUI;
   private readonly shop: ShopUI;
   private readonly tune: TuneUI;
+  private readonly gang: GangUI;
+  private readonly safehouse: SafehouseDialogUI;
   private readonly input: InputManager;
   private readonly camera = new ThirdPersonCamera();
   private readonly effects: Effects;
@@ -94,6 +107,10 @@ export class Game {
   private readonly civilianVisuals = new Map<number, RemotePlayer>();
   private readonly vehicleVisuals = new Map<number, VehicleEntry>();
   private roster = new Map<number, RosterEntry>();
+  private gangState: GangSnapshot | null = null;
+  private safehouseStates: SafehouseState[] = [];
+  /** Only the authoritative snapshot carries gang/mate data; keep the last frame. */
+  private gangMates = new Map<number, { x: number; z: number; dead: boolean }>();
 
   private selfSnapshot: SelfSnapshot | null = null;
   private freemodeEvent: FreemodeEventState | null = null;
@@ -132,8 +149,9 @@ export class Game {
     this.effects = new Effects(this.sceneBundle.scene);
     this.input = new InputManager(this.sceneBundle.renderer.domElement, {
       onChat: () => this.openChat(),
+      onGang: () => this.toggleGangPanel(),
       onLockChange: (locked) => {
-        this.hud.setLockHint(!locked && !this.isMenuOpen() && this.running);
+        this.hud.setLockHint(!locked && !this.anyPanelOpen() && this.running);
       },
     });
     this.chat = new ChatUI(container, {
@@ -152,6 +170,25 @@ export class Game {
     });
     this.tune = new TuneUI(container, {
       onBuy: (upgrade, neon) => this.net.sendTune(upgrade, neon),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
+    this.gang = new GangUI(container, {
+      onCreate: (tag, name, color) => this.net.sendGang({ action: 'create', tag, name, color }),
+      onJoin: (tag) => this.net.sendGang({ action: 'join', tag }),
+      onLeave: () => this.net.sendGang({ action: 'leave' }),
+      onKick: (id) => this.net.sendGang({ action: 'kick', target: id }),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
+    this.safehouse = new SafehouseDialogUI(container, {
+      onBuy: (poi) => this.net.sendSafehouse('buy', poi),
+      onRest: (poi) => this.net.sendSafehouse('rest', poi),
+      onToggleSpawn: (poi) => this.net.sendSafehouse('spawn_toggle', poi),
       onClose: () => {
         this.input.setEnabled(true);
         this.input.requestLock();
@@ -180,8 +217,13 @@ export class Game {
     this.clearVehicles();
     this.shop.hide();
     this.tune.hide();
+    this.gang.hide();
+    this.safehouse.hide();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
+    this.gangMates.clear();
+    this.gangState = null;
+    this.safehouseStates = [];
     this.selfSnapshot = null;
     this.predictor.reset(welcome.spawn.x, welcome.spawn.z, welcome.spawn.yaw);
     this.visual.set(welcome.spawn.x, 0, welcome.spawn.z);
@@ -251,6 +293,12 @@ export class Game {
       this.lastEventCheckpoint = -1;
     }
     this.predictor.applyServer(snapshot.self, view.vehicles, this.colliders);
+    this.gangMates.clear();
+    if (snapshot.gm) {
+      for (const row of snapshot.gm) {
+        this.gangMates.set(row[0], { x: row[1], z: row[2], dead: row[3] === 1 });
+      }
+    }
     if (snapshot.ev.length > 0) this.applyEvents(snapshot.ev);
   }
 
@@ -260,6 +308,32 @@ export class Game {
 
   handleServerError(error: ErrorMessage): void {
     this.chat.addSystem(`Lỗi: ${error.msg}`);
+  }
+
+  handleGangState(message: GangStateMessage): void {
+    const previous = this.gangState;
+    this.gangState = message.gang;
+    this.gang.sync(message.gang);
+    if (!message.gang) {
+      if (previous) this.chat.addSystem('Bạn không còn ở trong băng đảng nào.');
+      return;
+    }
+    for (const member of message.gang.members) {
+      const entry = this.roster.get(member.id);
+      if (entry) {
+        entry.tag = message.gang.tag;
+        entry.color = message.gang.color;
+      }
+    }
+    this.refreshRemoteTags();
+  }
+
+  handleSafehouseState(message: SafehouseStateMessage): void {
+    this.safehouseStates = message.states;
+    const openPoi = this.safehouse.poiId;
+    if (openPoi === null) return;
+    const state = this.safehouseStates.find((entry) => entry.poi === openPoi);
+    if (state) this.safehouse.sync(state, this.selfSnapshot?.money ?? 0);
   }
 
   handleStatus(status: NetStatus): void {
@@ -420,6 +494,17 @@ export class Game {
       }
     }
 
+    if (this.safehouse.isOpen()) {
+      const poiId = this.safehouse.poiId;
+      const poi = poiId === null ? null : this.pois.find((entry) => entry.id === poiId);
+      const state = poiId === null ? undefined : this.safehouseStates.find((s) => s.poi === poiId);
+      if (!self || self.dead || self.inVehicle !== 0 || !poi || !state) {
+        this.safehouse.hide();
+      } else {
+        this.safehouse.sync(state, self.money);
+      }
+    }
+
     if (self?.mission) {
       this.effects.setMissionBeacon({
         x: self.mission.x,
@@ -465,7 +550,7 @@ export class Game {
     this.updateHud(dt, self);
     this.updateScoreboard();
 
-    this.hud.setLockHint(!this.input.pointerLocked && !this.isMenuOpen() && this.running);
+    this.hud.setLockHint(!this.input.pointerLocked && !this.anyPanelOpen() && this.running);
   }
 
   private fixedStep(dt: number): void {
@@ -532,10 +617,13 @@ export class Game {
     if (this.input.consumeInteract()) {
       const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
       const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
+      const house = self.inVehicle === 0 ? this.nearestPoi('safehouse', 0.5) : null;
       if (ammu) {
         this.openShop(self);
       } else if (customs) {
         this.openTune(self);
+      } else if (house) {
+        this.openSafehouseDialog(house.id, self);
       } else {
         this.net.sendInteract();
       }
@@ -628,6 +716,7 @@ export class Game {
         const roster = this.roster.get(id);
         const humanoid = new Humanoid(roster?.skin ?? 0);
         humanoid.setName(roster?.name ?? 'Tay súng');
+        if (roster?.tag) humanoid.setGangTag(roster.tag, roster.color ?? 0);
         this.sceneBundle.scene.add(humanoid.group);
         remote = { humanoid, lastSeen: nowMs };
         this.remotes.set(id, remote);
@@ -765,8 +854,14 @@ export class Game {
     return this.timeline.latest?.vehicles.get(id) ?? null;
   }
 
-  private isMenuOpen(): boolean {
-    return this.chat.isOpen() || this.shop.isOpen() || this.tune.isOpen();
+  private anyPanelOpen(): boolean {
+    return (
+      this.chat.isOpen() ||
+      this.shop.isOpen() ||
+      this.tune.isOpen() ||
+      this.gang.isOpen() ||
+      this.safehouse.isOpen()
+    );
   }
 
   private syncPolice(dt: number, nowMs: number): void {
@@ -913,16 +1008,26 @@ export class Game {
       { x: this.visual.x, z: this.visual.z, self: true, dead: self.dead },
     ];
     const latest = this.timeline.latest;
+    const selfGang = self.gang;
     if (latest) {
       for (const id of latest.players.keys()) {
         const pose = this.timeline.samplePlayer(id);
         if (!pose) continue;
+        const roster = this.roster.get(id);
         players.push({
           x: pose.x,
           z: pose.z,
           self: false,
           dead: (pose.flags & PLAYER_FLAG.dead) !== 0,
+          gangColor: selfGang && roster?.tag === selfGang.tag ? selfGang.color : undefined,
         });
+      }
+    }
+    // Gang mates outside the interest radius are still drawn on the minimap.
+    if (selfGang) {
+      for (const [id, mate] of this.gangMates) {
+        if (latest?.players.has(id)) continue;
+        players.push({ x: mate.x, z: mate.z, self: false, dead: mate.dead, gangColor: selfGang.color });
       }
     }
 
@@ -948,6 +1053,19 @@ export class Game {
       ? { x: self.mission.x, z: self.mission.z, kind: self.mission.kind }
       : null;
 
+    const safehouses: MinimapSafehouse[] = [];
+    for (const poi of this.pois) {
+      if (poi.kind !== 'safehouse') continue;
+      const state = this.safehouseStates.find((entry) => entry.poi === poi.id);
+      safehouses.push({
+        x: poi.x,
+        z: poi.z,
+        owned: state?.owned ?? false,
+        shared: state?.shared ?? false,
+        spawn: state?.spawn ?? false,
+      });
+    }
+
     this.minimap.draw(
       { x: this.visual.x, z: this.visual.z, yaw: this.camera.yaw },
       players,
@@ -956,6 +1074,7 @@ export class Game {
       this.pois,
       missionTarget,
       this.freemodeEvent,
+      safehouses,
     );
   }
 
@@ -995,6 +1114,11 @@ export class Game {
         interactPrompt = `[E] Cướp ${nearPoi.name}`;
       } else if (nearPoi.kind === 'delivery' && self.inVehicle === 0 && !self.mission) {
         interactPrompt = `[E] Nhận phi vụ Giao hàng lậu`;
+      } else if (nearPoi.kind === 'safehouse' && self.inVehicle === 0) {
+        const state = this.safehouseStates.find((entry) => entry.poi === nearPoi.id);
+        if (!state) interactPrompt = `[E] ${nearPoi.name}`;
+        else if (state.owned || state.shared) interactPrompt = `[E] Nghỉ tại ${nearPoi.name}`;
+        else interactPrompt = `[E] Mua ${nearPoi.name} ($${state.price})`;
       }
     }
 
@@ -1033,6 +1157,7 @@ export class Game {
       clock: formatWorldTime(this.worldTime),
       weatherLabel: weatherLabel(this.weather),
       weatherIcon: weatherIcon(this.weather),
+      gang: self?.gang ?? null,
     });
   }
 
@@ -1044,22 +1169,31 @@ export class Game {
     }
     const rows: ScoreRow[] = [];
     if (this.selfSnapshot) {
-      rows.push({
+      const selfRow: ScoreRow = {
         name: this.playerName,
         kills: this.selfSnapshot.kills,
         deaths: this.selfSnapshot.deaths,
         self: true,
-      });
+      };
+      if (this.selfSnapshot.gang) selfRow.tag = this.selfSnapshot.gang.tag;
+      if (this.selfSnapshot.gang) selfRow.color = this.selfSnapshot.gang.color;
+      rows.push(selfRow);
     }
     const latest = this.timeline.latest;
     if (latest) {
       for (const [id, row] of latest.players) {
-        rows.push({
-          name: this.roster.get(id)?.name ?? `#${id}`,
+        const roster = this.roster.get(id);
+        const entry: ScoreRow = {
+          name: roster?.name ?? `#${id}`,
           kills: row[8],
           deaths: row[9],
           self: false,
-        });
+        };
+        if (roster?.tag) {
+          entry.tag = roster.tag;
+          entry.color = roster.color ?? 0;
+        }
+        rows.push(entry);
       }
     }
     rows.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
@@ -1070,8 +1204,31 @@ export class Game {
     for (const event of events) {
       switch (event.k) {
         case 'join': {
-          this.roster.set(event.id, { id: event.id, name: event.name, skin: event.skin, hp: 100 });
+          const entry: RosterEntry = { id: event.id, name: event.name, skin: event.skin, hp: 100 };
+          if (event.tag) {
+            entry.tag = event.tag;
+            entry.color = event.color ?? 0;
+          }
+          this.roster.set(event.id, entry);
           if (event.id !== this.selfId) this.chat.addSystem(`${event.name} đã vào thành phố.`);
+          break;
+        }
+        case 'gang_tag': {
+          const entry = this.roster.get(event.id);
+          if (entry) {
+            if (event.tag) {
+              entry.tag = event.tag;
+              entry.color = event.color;
+            } else {
+              delete entry.tag;
+              delete entry.color;
+            }
+          }
+          const remote = this.remotes.get(event.id);
+          if (remote) {
+            if (event.tag) remote.humanoid.setGangTag(event.tag, event.color);
+            else remote.humanoid.setGangTag('', 0);
+          }
           break;
         }
         case 'leave': {
@@ -1202,8 +1359,35 @@ export class Game {
     return findNearestPoi(this.pois, this.visual.x, this.visual.z, kind, extraRadius);
   }
 
+  private openSafehouseDialog(poiId: number, self: SelfSnapshot): void {
+    if (!this.running || this.chat.isOpen() || this.shop.isOpen() || this.gang.isOpen()) return;
+    const state = this.safehouseStates.find((entry) => entry.poi === poiId);
+    if (!state) {
+      this.net.sendInteract();
+      return;
+    }
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.safehouse.show(state, self.money);
+    this.hud.setLockHint(false);
+  }
+
+  private toggleGangPanel(): void {
+    if (!this.running) return;
+    if (this.gang.isOpen()) {
+      this.gang.hide();
+      return;
+    }
+    if (this.chat.isOpen() || this.shop.isOpen() || this.safehouse.isOpen()) return;
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.gang.sync(this.gangState);
+    this.gang.show();
+    this.hud.setLockHint(false);
+  }
+
   private openShop(self: SelfSnapshot): void {
-    if (!this.running || this.shop.isOpen() || this.isMenuOpen()) return;
+    if (!this.running || this.shop.isOpen() || this.anyPanelOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.shop.show(self.money, self.hp, self.armor, self.weaponsMask);
@@ -1211,7 +1395,7 @@ export class Game {
   }
 
   private openTune(self: SelfSnapshot): void {
-    if (!this.running || this.tune.isOpen() || this.isMenuOpen()) return;
+    if (!this.running || this.tune.isOpen() || this.anyPanelOpen()) return;
     const car = this.selfVehicleRow();
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1226,11 +1410,19 @@ export class Game {
   }
 
   private openChat(): void {
-    if (!this.running || this.chat.isOpen() || this.isMenuOpen()) return;
+    if (!this.running || this.chat.isOpen() || this.anyPanelOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.chat.show();
     this.hud.setLockHint(false);
+  }
+
+  private refreshRemoteTags(): void {
+    for (const [id, remote] of this.remotes) {
+      const entry = this.roster.get(id);
+      if (entry?.tag) remote.humanoid.setGangTag(entry.tag, entry.color ?? 0);
+      else remote.humanoid.setGangTag('', 0);
+    }
   }
 
   private clearRemotes(): void {
@@ -1264,6 +1456,8 @@ export class Game {
     this.input.dispose();
     this.shop.dispose();
     this.tune.dispose();
+    this.gang.dispose();
+    this.safehouse.dispose();
     this.effects.clear();
     this.net.disconnect();
     this.audio.dispose();

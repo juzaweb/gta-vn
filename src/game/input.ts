@@ -1,6 +1,7 @@
 export interface InputCallbacks {
   onChat(): void;
   onLockChange(locked: boolean): void;
+  onGang(): void;
 }
 
 export class InputManager {
@@ -65,6 +66,7 @@ export class InputManager {
     if (event.code === 'Space') event.preventDefault();
     this.keys.add(event.code);
 
+    if (event.code === 'KeyB' && !event.repeat) this.callbacks.onGang();
     if (event.code === 'Space' && !event.repeat) this.jumpQueued = true;
     if (event.code === 'KeyF' && !event.repeat) this.vehicleQueued = true;
     if (event.code === 'KeyR' && !event.repeat) this.reloadQueued = true;

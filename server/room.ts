@@ -1,6 +1,9 @@
 import {
   CHAT_MIN_INTERVAL_MS,
   DRIVEBY_WEAPONS,
+  GANG,
+  GANG_COLORS,
+  GANG_CREATE_COST,
   GRENADE,
   INPUT_STEP,
   INTEREST_RADIUS,
@@ -14,6 +17,7 @@ import {
   POLICE,
   PROTOCOL_VERSION,
   RATE_LIMITS,
+  SAFEHOUSE_CONFIG,
   SHOP_PRICES,
   TICK_RATE,
   TIME_CYCLE,
@@ -34,9 +38,15 @@ import type {
   CivilianRow,
   GameEvent,
   GrenadeRow,
+  GangMemberEntry,
+  GangMessage,
+  GangMateRow,
+  GangSnapshot,
   PlayerRow,
   PoliceRow,
   RosterEntry,
+  SafehouseAction,
+  SafehouseState,
   SelfSnapshot,
   ServerMessage,
   ShopItem,
@@ -44,6 +54,7 @@ import type {
   VehicleRow,
   WelcomeMessage,
 } from '../shared/protocol';
+import { sanitizeGangTag, sanitizeChat } from '../shared/protocol';
 import {
   castPellets,
   castShot,
@@ -73,7 +84,7 @@ import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { FreemodeEventManager } from './events';
 import { MissionManager } from './missions';
-import type { ProfileStore } from './persistence';
+import type { ProfileStore, StoredGang, StoredSafehouse } from './persistence';
 import { PoliceManager } from './police';
 import { TrafficManager } from './traffic';
 
@@ -118,6 +129,13 @@ export interface ServerPlayer {
   handbrake: boolean;
   /** Server-owned grenade throw cooldown, survives weapon switches. */
   nextGrenadeAt: number;
+  gangId: number | null;
+  gangTag: string | null;
+  gangColor: number | null;
+  gangLeader: boolean;
+  /** Safehouse poi id chosen as respawn point, null when nothing is owned. */
+  spawnSafehouse: number | null;
+  safehouseCooldownUntil: number;
 }
 
 export interface ServerVehicle {
@@ -163,6 +181,9 @@ export class GameRoom {
   worldTime = TIME_CYCLE.startTime;
   weather: WeatherKind = TIME_CYCLE.startWeather;
 
+  private readonly gangs = new Map<number, StoredGang>();
+  private readonly gangMembers = new Map<number, Set<string>>();
+  private readonly safehouses = new Map<number, StoredSafehouse>();
   private nextPlayerId = 1;
   private nextVehicleId = 1;
   private nextGrenadeId = 1;
@@ -188,6 +209,8 @@ export class GameRoom {
     this.lastTickAt = now();
     this.weatherUntil = this.lastTickAt + weatherDuration(random);
     this.city = getCity();
+    this.loadGangs();
+    this.loadSafehouses();
     for (const spot of this.city.parking) {
       const id = this.nextVehicleId++;
       const maxHp = VEHICLES[spot.type].maxHp;
@@ -274,11 +297,27 @@ export class GameRoom {
       boosting: false,
       handbrake: false,
       nextGrenadeAt: 0,
+      gangId: null,
+      gangTag: null,
+      gangColor: null,
+      gangLeader: false,
+      spawnSafehouse: null,
+      safehouseCooldownUntil: 0,
     };
 
     this.players.set(player.id, player);
-    this.events.push({ k: 'join', id: player.id, name: player.name, skin: player.skin });
+    this.restoreGangMembership(player);
+    this.restoreSafehouseSpawn(player);
+    this.events.push({
+      k: 'join',
+      id: player.id,
+      name: player.name,
+      skin: player.skin,
+      ...(player.gangTag ? { tag: player.gangTag, color: player.gangColor ?? 0 } : {}),
+    });
     this.send(player, this.welcomeFor(player));
+    this.sendGangState(player);
+    this.sendSafehouseStates(player);
     return player;
   }
 
@@ -288,7 +327,9 @@ export class GameRoom {
     this.missions.removePlayer(id);
     this.releaseVehicle(player);
     this.profiles.save(this.profileOf(player));
+    const gangId = player.gangId;
     this.players.delete(id);
+    if (gangId !== null) this.broadcastGangState(gangId);
     this.events.push({ k: 'leave', id });
     if (kicked) {
       try {
@@ -349,6 +390,507 @@ export class GameRoom {
       if (vehicle.passengers[index] === player.id) vehicle.passengers[index] = 0;
     }
     player.seat = -1;
+  }
+
+  private loadGangs(): void {
+    for (const gang of this.profiles.listGangs()) this.trackGang(gang);
+  }
+
+  private loadSafehouses(): void {
+    for (const house of this.profiles.listSafehouses()) this.safehouses.set(house.poiId, house);
+  }
+
+  private trackGang(gang: StoredGang): void {
+    this.gangs.set(gang.id, gang);
+    const tokens = this.gangMembers.get(gang.id) ?? new Set<string>();
+    for (const member of this.profiles.listGangMembers(gang.id)) tokens.add(member.token);
+    this.gangMembers.set(gang.id, tokens);
+  }
+
+  private restoreGangMembership(player: ServerPlayer): void {
+    const gang = this.profiles.findGangByMember(player.token);
+    if (!gang) return;
+    if (!this.gangs.has(gang.id)) this.trackGang(gang);
+    player.gangId = gang.id;
+    player.gangTag = gang.tag;
+    player.gangColor = gang.color;
+    player.gangLeader = gang.leaderToken === player.token;
+    this.gangMembers.get(gang.id)?.add(player.token);
+  }
+
+  private restoreSafehouseSpawn(player: ServerPlayer): void {
+    for (const house of this.safehouses.values()) {
+      if (house.ownerToken !== player.token) continue;
+      player.spawnSafehouse = house.poiId;
+      break;
+    }
+  }
+
+  private gangOf(player: ServerPlayer): StoredGang | null {
+    return player.gangId === null ? null : this.gangs.get(player.gangId) ?? null;
+  }
+
+  private findGangByTag(tag: string): StoredGang | null {
+    for (const gang of this.gangs.values()) {
+      if (gang.tag === tag) return gang;
+    }
+    return null;
+  }
+
+  private gangMemberCount(gangId: number): number {
+    return this.gangMembers.get(gangId)?.size ?? 0;
+  }
+
+  private isSameGang(a: ServerPlayer, b: ServerPlayer): boolean {
+    return a.gangId !== null && a.gangId === b.gangId;
+  }
+
+  private sendGangState(player: ServerPlayer): void {
+    this.send(player, { t: 'gang_state', gang: this.gangSnapshotFor(player) });
+  }
+
+  private broadcastGangState(gangId: number): void {
+    for (const player of this.players.values()) {
+      if (player.gangId === gangId) this.sendGangState(player);
+    }
+  }
+
+  gangSnapshotFor(player: ServerPlayer): GangSnapshot | null {
+    const gang = this.gangOf(player);
+    if (!gang) return null;
+    const members: GangMemberEntry[] = [];
+    let leaderId: number | null = null;
+    for (const other of this.players.values()) {
+      if (other.gangId !== gang.id) continue;
+      members.push({ id: other.id, name: other.name, leader: other.gangLeader });
+      if (other.gangLeader) leaderId = other.id;
+    }
+    return { tag: gang.tag, color: gang.color, leaderId, members };
+  }
+
+  private clearGang(player: ServerPlayer): void {
+    player.gangId = null;
+    player.gangTag = null;
+    player.gangColor = null;
+    player.gangLeader = false;
+  }
+
+  handleGang(player: ServerPlayer, message: GangMessage): void {
+    if (player.dead) return;
+    switch (message.action) {
+      case 'create':
+        this.handleGangCreate(player, message);
+        break;
+      case 'join':
+        this.handleGangJoin(player, message);
+        break;
+      case 'leave':
+        this.handleGangLeave(player);
+        break;
+      case 'kick':
+        this.handleGangKick(player, message.target ?? 0);
+        break;
+    }
+  }
+
+  private handleGangCreate(player: ServerPlayer, message: GangMessage): void {
+    const tag = sanitizeGangTag(message.tag);
+    if (!tag) {
+      this.notify(player.id, 'Tên viết tắt phải gồm 2–4 ký tự A–Z hoặc 0–9.', 'bad');
+      return;
+    }
+    if (player.gangId !== null) {
+      this.notify(player.id, 'Bạn đã ở trong một băng đảng — hãy rời trước.', 'warn');
+      return;
+    }
+    if (this.findGangByTag(tag)) {
+      this.notify(player.id, `[${tag}] đã được sử dụng, chọn tên khác.`, 'bad');
+      return;
+    }
+    if (player.money < GANG_CREATE_COST) {
+      this.notify(player.id, `Không đủ tiền để lập băng đảng (cần $${GANG_CREATE_COST})!`, 'bad');
+      return;
+    }
+
+    const color =
+      message.color !== undefined && GANG_COLORS.includes(message.color)
+        ? message.color
+        : GANG_COLORS[0];
+    const gang = this.profiles.createGang(
+      tag,
+      message.name && message.name.length > 0 ? message.name : tag,
+      color,
+      player.token,
+      player.name,
+    );
+    if (!gang) {
+      this.notify(player.id, 'Không thể lập băng đảng, thử lại sau.', 'bad');
+      return;
+    }
+
+    this.trackGang(gang);
+    this.gangMembers.get(gang.id)?.add(player.token);
+    player.money -= GANG_CREATE_COST;
+    this.profiles.save(this.profileOf(player));
+    player.gangId = gang.id;
+    player.gangTag = gang.tag;
+    player.gangColor = gang.color;
+    player.gangLeader = true;
+    this.events.push({ k: 'gang_tag', id: player.id, tag: gang.tag, color: gang.color });
+    this.notify(
+      player.id,
+      `Đã lập băng đảng [${gang.tag}] (-$${GANG_CREATE_COST})`,
+      'ok',
+    );
+    this.broadcastEventMsg(`${player.name} đã lập băng đảng [${gang.tag}]!`, 'ok');
+    this.sendGangState(player);
+  }
+
+  private handleGangJoin(player: ServerPlayer, message: GangMessage): void {
+    const tag = sanitizeGangTag(message.tag);
+    if (!tag) {
+      this.notify(player.id, 'Tên viết tắt phải gồm 2–4 ký tự A–Z hoặc 0–9.', 'bad');
+      return;
+    }
+    if (player.gangId !== null) {
+      this.notify(player.id, 'Bạn đã ở trong một băng đảng — hãy rời trước.', 'warn');
+      return;
+    }
+    const gang = this.findGangByTag(tag);
+    if (!gang) {
+      this.notify(player.id, `Không tìm thấy băng đảng [${tag}].`, 'bad');
+      return;
+    }
+    if (this.gangMemberCount(gang.id) >= GANG.maxMembers) {
+      this.notify(player.id, `[${gang.tag}] đã đủ ${GANG.maxMembers} thành viên.`, 'warn');
+      return;
+    }
+    this.profiles.joinGang(gang.id, player.token, player.name);
+    this.gangMembers.get(gang.id)?.add(player.token);
+    player.gangId = gang.id;
+    player.gangTag = gang.tag;
+    player.gangColor = gang.color;
+    player.gangLeader = gang.leaderToken === player.token;
+    this.events.push({ k: 'gang_tag', id: player.id, tag: gang.tag, color: gang.color });
+    this.broadcastEventMsg(`${player.name} đã gia nhập băng đảng [${gang.tag}]!`, 'ok');
+    this.broadcastGangState(gang.id);
+  }
+
+  private handleGangLeave(player: ServerPlayer): void {
+    const gang = this.gangOf(player);
+    if (!gang || player.gangId === null) {
+      this.notify(player.id, 'Bạn không ở trong băng đảng nào.', 'warn');
+      return;
+    }
+    const gangId = gang.id;
+    if (gang.leaderToken === player.token) {
+      // Disbanding clears every membership; safehouse ownership stays with each player.
+      for (const token of this.gangMembers.get(gangId) ?? []) {
+        this.profiles.leaveGang(token);
+      }
+      this.gangMembers.delete(gangId);
+      this.gangs.delete(gangId);
+      for (const other of this.players.values()) {
+        if (other.gangId !== gangId) continue;
+        this.clearGang(other);
+        this.events.push({ k: 'gang_tag', id: other.id, tag: '', color: 0 });
+        this.sendGangState(other);
+      }
+      this.profiles.deleteGang(gangId);
+      this.broadcastEventMsg(`Băng đảng [${gang.tag}] đã giải tán.`, 'warn');
+      return;
+    }
+
+    this.profiles.removeGangMember(gangId, player.token);
+    this.gangMembers.get(gangId)?.delete(player.token);
+    this.clearGang(player);
+    this.events.push({ k: 'gang_tag', id: player.id, tag: '', color: 0 });
+    this.broadcastEventMsg(`${player.name} đã rời băng đảng [${gang.tag}].`, 'warn');
+    this.broadcastGangState(gangId);
+  }
+
+  private handleGangKick(player: ServerPlayer, targetId: number): void {
+    const gang = this.gangOf(player);
+    if (!gang || !player.gangLeader) {
+      this.notify(player.id, 'Chỉ thủ lĩnh băng đảng mới có thể mời thành viên ra.', 'warn');
+      return;
+    }
+    const target = this.players.get(targetId);
+    if (!target || target.gangId !== gang.id) {
+      this.notify(player.id, 'Người chơi đó không ở trong băng đảng của bạn.', 'warn');
+      return;
+    }
+    if (target.id === player.id) {
+      this.notify(player.id, 'Bạn không thể tự mời chính mình ra khỏi băng đảng.', 'warn');
+      return;
+    }
+    this.profiles.removeGangMember(gang.id, target.token);
+    this.gangMembers.get(gang.id)?.delete(target.token);
+    this.clearGang(target);
+    this.events.push({ k: 'gang_tag', id: target.id, tag: '', color: 0 });
+    this.notify(target.id, `Bạn đã bị mời ra khỏi băng đảng [${gang.tag}].`, 'bad');
+    this.notify(player.id, `Đã mời ${target.name} ra khỏi băng đảng.`, 'ok');
+    this.broadcastGangState(gang.id);
+  }
+
+  private gangChat(player: ServerPlayer, text: string): boolean {
+    if (player.gangId === null) {
+      this.notify(player.id, 'Bạn cần ở trong băng đảng để dùng chat /g.', 'warn');
+      return true;
+    }
+    const body = text.slice(GANG.chatCommand.length).trim();
+    if (!body) {
+      this.notify(player.id, 'Cú pháp: /g <nội dung>', 'warn');
+      return true;
+    }
+    const message: ChatMessage = {
+      t: 'chat',
+      id: player.id,
+      name: `[${player.gangTag ?? 'GANG'}] ${player.name}`,
+      text: body,
+      ts: Date.now(),
+    };
+    for (const recipient of this.players.values()) {
+      if (recipient.gangId === player.gangId) this.send(recipient, message);
+    }
+    return true;
+  }
+
+  private safehousePoi(poiId: number): PoiPoint | null {
+    for (const poi of this.city.pois) {
+      if (poi.id === poiId && poi.kind === 'safehouse') return poi;
+    }
+    return null;
+  }
+
+  private safehouseOwnerName(house: StoredSafehouse | undefined): string | null {
+    if (!house) return null;
+    const owner = this.findByToken(house.ownerToken);
+    return owner?.name ?? 'Chủ sở hữu';
+  }
+
+  private canUseSafehouse(player: ServerPlayer, house: StoredSafehouse): boolean {
+    if (house.ownerToken === player.token) return true;
+    if (player.gangId === null) return false;
+    const owner = this.findByToken(house.ownerToken);
+    return !!owner && owner.gangId === player.gangId;
+  }
+
+  handleSafehouse(player: ServerPlayer, action: SafehouseAction, poiId: number): void {
+    if (player.dead) return;
+    const poi = this.safehousePoi(poiId);
+    if (!poi) {
+      this.notify(player.id, 'Không tìm thấy nhà an toàn đó.', 'warn');
+      return;
+    }
+    const withinRadius =
+      dist2XZ(player.move.x, player.move.z, poi.x, poi.z) <=
+      (poi.radius + SAFEHOUSE_CONFIG.interactExtraRadius) ** 2;
+    if (!withinRadius) {
+      // The respawn toggle is the only action allowed from a distance.
+      if (action !== 'spawn_toggle') {
+        this.notify(player.id, 'Bạn cần tới trước cửa nhà an toàn để làm việc này.', 'warn');
+        return;
+      }
+    }
+
+    switch (action) {
+      case 'buy':
+        this.tryBuySafehouse(player, poi);
+        break;
+      case 'rest':
+        this.tryRestAtSafehouse(player, poi);
+        break;
+      case 'spawn_toggle':
+        this.toggleSafehouseSpawn(player, poi);
+        break;
+    }
+  }
+
+  private tryBuySafehouse(player: ServerPlayer, poi: PoiPoint): void {
+    const price = poi.price ?? 0;
+    const existing = this.safehouses.get(poi.id);
+    if (existing) {
+      if (existing.ownerToken === player.token) {
+        this.notify(player.id, 'Bạn đã sở hữu nhà an toàn này.', 'warn');
+      } else {
+        this.notify(player.id, `${poi.name} đã có chủ sở hữu.`, 'warn');
+      }
+      return;
+    }
+    if (player.money < price) {
+      this.notify(player.id, `Không đủ tiền mua ${poi.name} (cần $${price})!`, 'bad');
+      return;
+    }
+    // Atomic claim: the store refuses when another token already owns the row.
+    if (!this.profiles.buySafehouse(poi.id, player.token)) {
+      const current = this.profiles.findSafehouse(poi.id);
+      if (current) this.safehouses.set(poi.id, current);
+      this.notify(player.id, `${poi.name} vừa có người mua trước!`, 'bad');
+      return;
+    }
+    player.money -= price;
+    this.profiles.save(this.profileOf(player));
+    this.safehouses.set(poi.id, {
+      poiId: poi.id,
+      ownerToken: player.token,
+      savedVehicleType: null,
+      savedVehicleColor: null,
+    });
+    if (player.spawnSafehouse === null) player.spawnSafehouse = poi.id;
+    this.notify(player.id, `Đã mua ${poi.name} (-$${price}) — hồi sinh & ẩn náu từ đây.`, 'ok');
+    this.broadcastSafehouseStates();
+  }
+
+  private tryRestAtSafehouse(player: ServerPlayer, poi: PoiPoint): void {
+    const house = this.safehouses.get(poi.id);
+    if (!house || !this.canUseSafehouse(player, house)) {
+      this.notify(player.id, `${poi.name} chưa thuộc về bạn hoặc băng đảng của bạn.`, 'warn');
+      return;
+    }
+
+    if (player.vehicleId !== null) this.releaseVehicle(player);
+    player.hp = PLAYER.maxHealth;
+    player.loadout.reloadEnd = 0;
+    refillAllAmmo(player.loadout);
+    let cleared = 0;
+    if (player.wanted > 0 && player.evading && this.safehouseCooldownSeconds(player) === 0) {
+      cleared = Math.min(SAFEHOUSE_CONFIG.wantedStarsCleared, player.wanted);
+      player.wanted -= cleared;
+      player.evadeTimer = player.wanted > 0 ? POLICE.evadeBaseSec : 0;
+      player.safehouseCooldownUntil = this.now() + SAFEHOUSE_CONFIG.wantedCooldownSec;
+      if (player.wanted === 0) player.evading = false;
+    }
+
+    const savedVehicle = this.saveSafehouseVehicle(player, poi, house);
+
+    const cooldown = this.safehouseCooldownSeconds(player);
+    const wantedText =
+      cleared > 0
+        ? ` · giảm ${cleared} sao truy nã`
+        : player.wanted > 0 && cooldown > 0
+          ? ` · chưa thể giảm sao (${cooldown}s)`
+          : '';
+    this.notify(
+      player.id,
+      `Nghỉ tại ${poi.name}: hồi đầy HP${savedVehicle ? ' · đã lưu xe' : ''}${wantedText}`,
+      'ok',
+    );
+    this.sendSafehouseStates(player);
+  }
+
+  /** Stores the state of a personal vehicle parked by the safehouse garage. */
+  private saveSafehouseVehicle(
+    player: ServerPlayer,
+    poi: PoiPoint,
+    house: StoredSafehouse,
+  ): boolean {
+    const garage = poi.garagePos ?? poi;
+    let best: ServerVehicle | null = null;
+    let bestDist = SAFEHOUSE_CONFIG.garageRadius ** 2;
+    for (const vehicle of this.vehicles.values()) {
+      if (vehicle.wrecked || vehicle.npcTraffic || vehicle.armoredTruck) continue;
+      if (vehicle.driverId !== null) continue;
+      const d = dist2XZ(vehicle.car.x, vehicle.car.z, garage.x, garage.z);
+      if (d > bestDist) continue;
+      bestDist = d;
+      best = vehicle;
+    }
+    if (!best) return false;
+
+    const paletteLen = VEHICLES[best.type].colors.length;
+    const color = (best.colorSeed ?? best.id) % paletteLen;
+    this.profiles.saveSafehouseVehicle(poi.id, house.ownerToken, best.type, color);
+    house.savedVehicleType = best.type;
+    house.savedVehicleColor = color;
+    return true;
+  }
+
+  /** Brings the garage car back to the door when the owner respawns at home. */
+  private restoreGarageVehicle(player: ServerPlayer, poi: PoiPoint, house: StoredSafehouse): void {
+    if (!house.savedVehicleType) return;
+    const type = house.savedVehicleType as VehicleType;
+    if (!VEHICLES[type]) return;
+    const garage = poi.garagePos ?? poi;
+    for (const vehicle of this.vehicles.values()) {
+      if (vehicle.wrecked) continue;
+      if (dist2XZ(vehicle.car.x, vehicle.car.z, garage.x, garage.z) <= SAFEHOUSE_CONFIG.garageRadius ** 2) {
+        return;
+      }
+    }
+
+    const id = this.allocateVehicleId();
+    const maxHp = VEHICLES[type].maxHp;
+    this.vehicles.set(id, {
+      id,
+      type,
+      car: createCarState(garage.x, garage.z, poi.yaw),
+      driverId: null,
+      passengers: [],
+      hp: maxHp,
+      maxHp,
+      colorSeed: house.savedVehicleColor ?? 0,
+      wrecked: false,
+      wreckedAt: 0,
+      explodeAt: 0,
+      tuning: createVehicleTuning(type),
+    });
+  }
+
+  private toggleSafehouseSpawn(player: ServerPlayer, poi: PoiPoint): void {
+    const house = this.safehouses.get(poi.id);
+    if (!house || !this.canUseSafehouse(player, house)) {
+      this.notify(player.id, `${poi.name} chưa thuộc về bạn hoặc băng đảng của bạn.`, 'warn');
+      return;
+    }
+    if (player.spawnSafehouse === poi.id) {
+      player.spawnSafehouse = null;
+      this.notify(player.id, 'Đã tắt hồi sinh tại nhà an toàn.', 'ok');
+    } else {
+      player.spawnSafehouse = poi.id;
+      this.notify(player.id, `Điểm hồi sinh: ${poi.name}`, 'ok');
+    }
+    this.sendSafehouseStates(player);
+  }
+
+  private safehouseCooldownSeconds(player: ServerPlayer): number {
+    const left = player.safehouseCooldownUntil - this.now();
+    return left > 0 ? Math.ceil(left) : 0;
+  }
+
+  safehouseStatesFor(player: ServerPlayer): SafehouseState[] {
+    const cooldown = this.safehouseCooldownSeconds(player);
+    const states: SafehouseState[] = [];
+    for (const poi of this.city.pois) {
+      if (poi.kind !== 'safehouse') continue;
+      const house = this.safehouses.get(poi.id);
+      const owned = house?.ownerToken === player.token;
+      const shared = !!house && !owned && this.canUseSafehouse(player, house);
+      const savedVehicleType = house?.savedVehicleType;
+      states.push({
+        poi: poi.id,
+        name: poi.name,
+        price: poi.price ?? 0,
+        owner: this.safehouseOwnerName(house),
+        owned,
+        shared,
+        spawn: player.spawnSafehouse === poi.id,
+        cooldown: owned || shared ? cooldown : 0,
+        savedVehicle: savedVehicleType
+          ? VEHICLES[savedVehicleType as VehicleType].index
+          : -1,
+      });
+    }
+    return states;
+  }
+
+  sendSafehouseStates(player: ServerPlayer): void {
+    this.send(player, { t: 'safehouse_state', states: this.safehouseStatesFor(player) });
+  }
+
+  /** Broadcasts updated safehouse ownership to everyone who can see it. */
+  private broadcastSafehouseStates(): void {
+    for (const player of this.players.values()) this.sendSafehouseStates(player);
   }
 
   handleInput(
@@ -575,10 +1117,10 @@ export class GameRoom {
     }
     for (const [pid, dmg] of playerDmg) {
       const victim = this.players.get(pid);
-      if (victim) {
-        this.addWanted(player, 1, false);
-        this.damage(player, victim, dmg, spec.index);
-      }
+      if (!victim) continue;
+      if (this.isSameGang(player, victim)) continue;
+      this.addWanted(player, 1, false);
+      this.damage(player, victim, dmg, spec.index);
     }
     if (!anyHitEntity && nearOtherPlayer) {
       this.addWanted(player, 1, false);
@@ -824,6 +1366,7 @@ export class GameRoom {
 
   private damage(killer: ServerPlayer, victim: ServerPlayer, amount: number, weapon: number): void {
     if (victim.dead) return;
+    if (this.isSameGang(killer, victim)) return;
     this.applyArmorAndHealth(victim, amount);
     this.events.push({ k: 'hit', id: killer.id, target: victim.id, dmg: Math.round(amount) });
     if (victim.hp > 0) return;
@@ -956,11 +1499,17 @@ export class GameRoom {
     const now = this.now();
     if ((now - player.lastChatAt) * 1000 < CHAT_MIN_INTERVAL_MS) return;
     player.lastChatAt = now;
+    const clean = sanitizeChat(text);
+    if (!clean) return;
+    if (clean === GANG.chatCommand || clean.startsWith(`${GANG.chatCommand} `)) {
+      this.gangChat(player, clean);
+      return;
+    }
     const message: ChatMessage = {
       t: 'chat',
       id: player.id,
       name: player.name,
-      text,
+      text: clean,
       ts: Date.now(),
     };
     for (const recipient of this.players.values()) {
@@ -998,6 +1547,10 @@ export class GameRoom {
       this.missions.startRobbery(player, poi, now, this);
     } else if (poi.kind === 'delivery') {
       this.missions.startDelivery(player, poi, now, this);
+    } else if (poi.kind === 'safehouse') {
+      const house = this.safehouses.get(poi.id);
+      if (!house) this.notify(player.id, `${poi.name} đang rao bán với giá $${poi.price ?? 0}.`, 'warn');
+      else this.tryRestAtSafehouse(player, poi);
     }
   }
 
@@ -1345,6 +1898,7 @@ export class GameRoom {
       if ((this.ramCooldowns.get(p.id) ?? 0) > now) continue;
       this.ramCooldowns.set(p.id, now + 0.5);
       if (driver) {
+        if (this.isSameGang(driver, p)) continue;
         this.addWanted(driver, 1, false);
         this.damage(driver, p, dmg, 0);
       } else {
@@ -1450,6 +2004,7 @@ export class GameRoom {
       const dmg = VEHICLE_DAMAGE.explosionMaxDmg * (1 - Math.sqrt(d2) / radius);
       if (dmg <= 0) continue;
       if (attacker && attacker.id !== p.id) {
+        if (this.isSameGang(attacker, p)) continue;
         this.damage(attacker, p, dmg, 0);
       } else {
         this.damageFromCop(-vehicle.id, p, dmg, 0);
@@ -1493,24 +2048,49 @@ export class GameRoom {
   }
 
   private respawn(player: ServerPlayer): void {
-    const spawn = this.nextSpawn();
+    const spawn = this.respawnPointFor(player);
     player.hp = PLAYER.maxHealth;
     player.armor = 0;
     player.dead = false;
     player.respawnAt = 0;
     player.loadout = createLoadout(player.loadout.unlocked);
     player.nextGrenadeAt = 0;
-    player.move = createPlayerState(spawn.x, spawn.z, player.move.yaw);
+    player.move = createPlayerState(spawn.x, spawn.z, spawn.yaw);
     player.seat = -1;
     player.budget = 1;
     player.budgetAt = this.now();
     this.events.push({ k: 'respawn', id: player.id, x: spawn.x, y: 0, z: spawn.z });
   }
 
+  /** Owned safehouse door when one is selected, otherwise the next public spawn. */
+  private respawnPointFor(player: ServerPlayer): { x: number; z: number; yaw: number } {
+    if (player.spawnSafehouse !== null) {
+      const poi = this.safehousePoi(player.spawnSafehouse);
+      const house = this.safehouses.get(player.spawnSafehouse);
+      if (poi && house && this.canUseSafehouse(player, house) && poi.spawnPos) {
+        this.restoreGarageVehicle(player, poi, house);
+        return { x: poi.spawnPos.x, z: poi.spawnPos.z, yaw: poi.yaw };
+      }
+      player.spawnSafehouse = null;
+    }
+    const spawn = this.nextSpawn();
+    return { x: spawn.x, z: spawn.z, yaw: player.move.yaw };
+  }
+
   welcomeFor(player: ServerPlayer): WelcomeMessage {
     const roster: RosterEntry[] = [];
     for (const other of this.players.values()) {
-      roster.push({ id: other.id, name: other.name, skin: other.skin, hp: other.hp });
+      const entry: RosterEntry = {
+        id: other.id,
+        name: other.name,
+        skin: other.skin,
+        hp: other.hp,
+      };
+      if (other.gangTag) {
+        entry.tag = other.gangTag;
+        entry.color = other.gangColor ?? GANG_COLORS[0];
+      }
+      roster.push(entry);
     }
     return {
       t: 'welcome',
@@ -1634,6 +2214,7 @@ export class GameRoom {
         : 0,
     };
     if (mission) self.mission = mission;
+    if (player.gangTag) self.gang = { tag: player.gangTag, color: player.gangColor ?? 0 };
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);
     const civilians: CivilianRow[] = this.civilians.rowsFor(px, pz);
@@ -1649,6 +2230,7 @@ export class GameRoom {
       ]);
     }
     const event = this.freemodeEvents.snapshotFor(player.id, this);
+    const gangMates = this.gangMateRows(player);
     const snap: SnapshotMessage = {
       t: 'snap',
       tick: this.tickCount,
@@ -1663,7 +2245,24 @@ export class GameRoom {
     if (civilians.length > 0) snap.civilians = civilians;
     if (grenades.length > 0) snap.g = grenades;
     if (event) snap.event = event;
+    if (gangMates.length > 0) snap.gm = gangMates;
     return snap;
+  }
+
+  /** Gang mates always reach the client, even outside the interest radius. */
+  private gangMateRows(player: ServerPlayer): GangMateRow[] {
+    if (player.gangId === null) return [];
+    const rows: GangMateRow[] = [];
+    for (const other of this.players.values()) {
+      if (other.id === player.id || other.gangId !== player.gangId) continue;
+      rows.push([
+        other.id,
+        r2(other.move.x),
+        r2(other.move.z),
+        other.dead ? 1 : 0,
+      ]);
+    }
+    return rows;
   }
 
   private vehicleLights(vehicle: ServerVehicle): number {

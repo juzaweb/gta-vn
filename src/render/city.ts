@@ -382,6 +382,7 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   customs: 0x9b5de5,
   robbery: 0xf0b429,
   delivery: 0xff7b00,
+  safehouse: 0x4bd488,
 };
 
 function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
@@ -404,47 +405,101 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
     ring.position.y = 0.06;
     group.add(ring);
 
-    const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.22,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const beam = new THREE.Mesh(beamGeo, beamMat);
-    beam.position.y = 3.25;
-    group.add(beam);
-
-    if (poi.kind === 'spray') {
-      // Garage arch frame
-      const postMat = new THREE.MeshStandardMaterial({ color: 0x2b4162, roughness: 0.6 });
-      const signMat = new THREE.MeshStandardMaterial({
-        color: 0x2f80ed,
-        emissive: 0x1b4f9c,
-        emissiveIntensity: 0.7,
-      });
-      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
-      leftPost.position.set(-3.2, 1.8, 0);
-      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
-      rightPost.position.set(3.2, 1.8, 0);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
-      topBar.position.set(0, 3.85, 0);
-      group.add(leftPost, rightPost, topBar);
+    if (poi.kind === 'safehouse') {
+      addSafehouseBuilding(poi, color, ringMat, group);
     } else {
-      const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
-      const signMat = new THREE.MeshStandardMaterial({
+      const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
+      const beamMat = new THREE.MeshBasicMaterial({
         color,
-        emissive: color,
-        emissiveIntensity: 0.65,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.4), kioskMat);
-      base.position.set(poi.radius * 0.75, 1.1, 0);
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), signMat);
-      sign.position.set(poi.radius * 0.75, 2.5, 0);
-      group.add(base, sign);
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 3.25;
+      group.add(beam);
+
+      if (poi.kind === 'spray') {
+        // Garage arch frame
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x2b4162, roughness: 0.6 });
+        const signMat = new THREE.MeshStandardMaterial({
+          color: 0x2f80ed,
+          emissive: 0x1b4f9c,
+          emissiveIntensity: 0.7,
+        });
+        const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+        leftPost.position.set(-3.2, 1.8, 0);
+        const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+        rightPost.position.set(3.2, 1.8, 0);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
+        topBar.position.set(0, 3.85, 0);
+        group.add(leftPost, rightPost, topBar);
+      } else {
+        const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
+        const signMat = new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 0.65,
+        });
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.4), kioskMat);
+        base.position.set(poi.radius * 0.75, 1.1, 0);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), signMat);
+        sign.position.set(poi.radius * 0.75, 2.5, 0);
+        group.add(base, sign);
+      }
     }
 
     scene.add(group);
   }
+}
+
+/** A small apartment block with a lit doorway, a garage and a house sign. */
+function addSafehouseBuilding(
+  poi: PoiPoint,
+  color: number,
+  ringMat: THREE.MeshBasicMaterial,
+  group: THREE.Group,
+): void {
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x6b6f78, roughness: 0.9 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x3f434b, roughness: 0.85 });
+  const doorMat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.85,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x2a2f37, roughness: 0.8 });
+
+  const width = 8.4;
+  const depth = 7.2;
+  const height = 6.4;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), wallMat);
+  body.position.set(0, height / 2, -depth / 2 - poi.radius + 0.6);
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.7, 0.45, depth + 0.7), roofMat);
+  roof.position.set(body.position.x, height + 0.2, body.position.z);
+  roof.castShadow = true;
+
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.5, 0.22), doorMat);
+  door.position.set(body.position.x, 1.3, body.position.z + depth / 2 + 0.05);
+
+  const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 1.1), trimMat);
+  step.position.set(body.position.x, 0.08, body.position.z + depth / 2 + 0.6);
+
+  const garage = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.6, 0.28), trimMat);
+  const garageX = body.position.x + width / 2 - 2.3;
+  garage.position.set(garageX, 1.3, body.position.z + depth / 2 + 0.05);
+
+  const signMat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.9,
+  });
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 0.24), signMat);
+  sign.position.set(body.position.x, 3.4, body.position.z + depth / 2 + 0.06);
+
+  group.add(body, roof, door, step, garage, sign);
+  ringMat.opacity = 0.85;
 }
