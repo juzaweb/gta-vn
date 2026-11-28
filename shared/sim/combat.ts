@@ -14,6 +14,8 @@ export interface ShotTarget {
 export interface VehicleTarget {
   id: number;
   x: number;
+  /** Altitude of the chassis; only aircraft fly above zero. */
+  y: number;
   z: number;
   yaw: number;
   width: number;
@@ -100,6 +102,7 @@ export function castShot(
     const rz = origin.z - vehicle.z;
     const ox = rx * cos - rz * sin;
     const oz = rx * sin + rz * cos;
+    const oy = origin.y - (vehicle.y ?? 0);
     const ldx = dir.x * cos - dir.z * sin;
     const ldz = dir.x * sin + dir.z * cos;
     const localBox: Aabb = {
@@ -110,7 +113,7 @@ export function castShot(
       minZ: -vehicle.length / 2,
       maxZ: vehicle.length / 2,
     };
-    const t = rayAabb(ox, origin.y, oz, ldx, dir.y, ldz, bestT, localBox);
+    const t = rayAabb(ox, oy, oz, ldx, dir.y, ldz, bestT, localBox);
     if (t !== null && t >= 0 && t < bestT) {
       bestT = t;
       kind = 'vehicle';

@@ -5,12 +5,15 @@ import {
   GANG_COLORS,
   GANG_CREATE_COST,
   GRENADE,
+  HELI_PHYSICS,
   INPUT_STEP,
   INTEREST_RADIUS,
   INTEREST_RADIUS_SQ,
+  isHeliType,
   MAX_PLAYERS,
   NEON_COLORS,
   NITRO,
+  PARACHUTE,
   PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
@@ -75,6 +78,8 @@ import {
 import type { Loadout, VehicleTarget } from '../shared/sim/combat';
 import { createGrenade, grenadeExplosionDamage, stepGrenade } from '../shared/sim/grenade';
 import type { GrenadeState } from '../shared/sim/grenade';
+import { createHeliState, stepHelicopter } from '../shared/sim/helicopter';
+import type { HeliState } from '../shared/sim/helicopter';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
@@ -143,6 +148,8 @@ export interface ServerVehicle {
   id: number;
   type: VehicleType;
   car: CarState;
+  /** Flight state for aircraft, `null` for everything that drives. */
+  heli: HeliState | null;
   driverId: number | null;
   /** Occupant ids for passenger seats 1..seats-1, index 0 maps to seat 1. */
   passengers: number[];
@@ -157,6 +164,8 @@ export interface ServerVehicle {
   /** LS Customs state, kept with the world so a tuned car stays tuned. */
   tuning: VehicleTuningState;
   spawnSpot?: { x: number; z: number; yaw: number; type: VehicleType };
+  /** Helipad this aircraft belongs to, used to respawn it after a crash. */
+  helipadSpot?: { x: number; z: number; yaw: number; type: VehicleType };
 }
 
 function r2(value: number): number {
@@ -220,6 +229,7 @@ export class GameRoom {
         id,
         type: spot.type,
         car: createCarState(spot.x, spot.z, spot.yaw),
+        heli: null,
         driverId: null,
         passengers: [],
         hp: maxHp,
@@ -229,6 +239,27 @@ export class GameRoom {
         explodeAt: 0,
         tuning: createVehicleTuning(spot.type),
         spawnSpot: { x: spot.x, z: spot.z, yaw: spot.yaw, type: spot.type },
+      });
+    }
+
+    for (const pad of this.city.helipads) {
+      const id = this.nextVehicleId++;
+      const maxHp = VEHICLES[pad.type].maxHp;
+      const spot = { x: pad.x, z: pad.z, yaw: pad.yaw, type: pad.type };
+      this.vehicles.set(id, {
+        id,
+        type: pad.type,
+        car: createCarState(pad.x, pad.z, pad.yaw),
+        heli: createHeliState(pad.x, pad.z, pad.yaw),
+        driverId: null,
+        passengers: [],
+        hp: maxHp,
+        maxHp,
+        wrecked: false,
+        wreckedAt: 0,
+        explodeAt: 0,
+        tuning: createVehicleTuning(pad.type),
+        helipadSpot: spot,
       });
     }
   }
@@ -349,13 +380,14 @@ export class GameRoom {
     }
   }
 
-  private seatPosition(vehicle: ServerVehicle, seat: number): { x: number; z: number } {
+  private seatPosition(vehicle: ServerVehicle, seat: number): { x: number; y: number; z: number } {
     const offsets = VEHICLES[vehicle.type].seatOffsets;
     const offset = offsets[seat] ?? offsets[0];
     const cos = Math.cos(vehicle.car.yaw);
     const sin = Math.sin(vehicle.car.yaw);
     return {
       x: vehicle.car.x + offset.x * cos + offset.z * sin,
+      y: vehicle.heli ? vehicle.heli.y : 0,
       z: vehicle.car.z - offset.x * sin + offset.z * cos,
     };
   }
@@ -375,11 +407,13 @@ export class GameRoom {
     const position = this.seatPosition(vehicle, seat);
     player.move.x = position.x;
     player.move.z = position.z;
-    player.move.y = 0;
+    player.move.y = position.y;
     player.move.yaw = vehicle.car.yaw;
     player.move.vx = 0;
     player.move.vz = 0;
-    player.move.onGround = true;
+    player.move.vy = 0;
+    player.move.parachuting = false;
+    player.move.onGround = position.y <= 0.001;
   }
 
   private clearSeat(player: ServerPlayer, vehicle: ServerVehicle): void {
@@ -387,6 +421,10 @@ export class GameRoom {
       if (vehicle.driverId === player.id) {
         vehicle.driverId = null;
         vehicle.car.speed = 0;
+        if (vehicle.heli) {
+          vehicle.heli.vx = 0;
+          vehicle.heli.vz = 0;
+        }
       }
     } else if (player.seat > 0) {
       const index = player.seat - 1;
@@ -828,6 +866,7 @@ export class GameRoom {
       id,
       type,
       car: createCarState(garage.x, garage.z, poi.yaw),
+      heli: null,
       driverId: null,
       passengers: [],
       hp: maxHp,
@@ -913,6 +952,7 @@ export class GameRoom {
       weapon: number;
       lights: boolean;
       boost?: boolean;
+      lift?: number;
     },
   ): void {
     if (player.dead) return;
@@ -939,6 +979,10 @@ export class GameRoom {
     const car = player.vehicleId !== null ? this.vehicles.get(player.vehicleId) : undefined;
     if (car && car.driverId === player.id) {
       if (car.wrecked) return;
+      if (car.heli) {
+        this.flyHelicopter(car, msg, now);
+        return;
+      }
       // Boost needs a kit, a charged bottle, forward throttle and no handbrake.
       const canBoost =
         car.tuning.hasNitro && car.tuning.nitro > 0 && msg.throttle > 0 && !msg.handbrake;
@@ -974,7 +1018,7 @@ export class GameRoom {
     }
 
     const bagSlow = this.heists.speedMultiplier(player.id);
-    stepPlayer(
+    const result = stepPlayer(
       player.move,
       {
         forward: msg.forward * bagSlow,
@@ -987,6 +1031,86 @@ export class GameRoom {
       },
       this.city.colliders,
     );
+    if (result.parachuteDeployed) {
+      this.notify(player.id, 'Đã bung dù — dùng WASD để lượn.', 'ok');
+    }
+    if (result.fallDamage > 0) {
+      this.applyArmorAndHealth(player, result.fallDamage);
+      this.events.push({ k: 'hit', id: -player.id, target: player.id, dmg: result.fallDamage });
+      if (player.hp <= 0) this.killPlayer(-player.id, player, 0);
+      else this.notify(player.id, `Rơi từ trên cao: -${result.fallDamage} máu`, 'bad');
+    }
+  }
+
+  /** Steps one piloted airframe and keeps its occupants glued to their seats. */
+  private flyHelicopter(
+    heli: ServerVehicle,
+    msg: {
+      seq: number;
+      dt: number;
+      throttle: number;
+      steer: number;
+      lift?: number;
+      pitch: number;
+    },
+    now: number,
+  ): void {
+    const state = heli.heli;
+    if (!state) return;
+    const preSpeed = Math.hypot(state.vx, state.vz);
+    const result = stepHelicopter(
+      state,
+      {
+        throttle: msg.throttle,
+        steer: msg.steer,
+        lift: msg.lift ?? 0,
+        dt: msg.dt,
+      },
+      heli.type,
+      this.city.colliders,
+    );
+    heli.car.x = state.x;
+    heli.car.z = state.z;
+    heli.car.yaw = state.yaw;
+    heli.car.speed = Math.hypot(state.vx, state.vz);
+
+    // Only a lateral impact wrecks a piloted airframe; touching down is always
+    // survivable, so a full-rate descent is a firm landing rather than a crash.
+    const lateralSpeed = Math.max(preSpeed, result.impactSpeed);
+    if (result.collided && lateralSpeed > HELI_PHYSICS.crashSpeed) {
+      const pilot = heli.driverId !== null ? this.players.get(heli.driverId) : undefined;
+      this.explodeVehicle(heli, pilot ?? null, now);
+      return;
+    }
+
+    for (const occupant of this.vehicleOccupants(heli)) {
+      if (occupant.id === heli.driverId) {
+        occupant.move.x = state.x;
+        occupant.move.z = state.z;
+        occupant.move.y = state.y;
+        occupant.move.yaw = state.yaw;
+        occupant.move.pitch = msg.pitch;
+        occupant.move.onGround = result.grounded;
+      } else {
+        this.placeInSeat(occupant, heli, occupant.seat);
+        occupant.move.pitch = msg.pitch;
+      }
+    }
+  }
+
+  /** Players riding a vehicle, driver first. */
+  private vehicleOccupants(vehicle: ServerVehicle): ServerPlayer[] {
+    const out: ServerPlayer[] = [];
+    if (vehicle.driverId !== null && vehicle.driverId > 0) {
+      const driver = this.players.get(vehicle.driverId);
+      if (driver) out.push(driver);
+    }
+    for (const id of vehicle.passengers) {
+      if (!id) continue;
+      const rider = this.players.get(id);
+      if (rider) out.push(rider);
+    }
+    return out;
   }
 
   handleShoot(player: ServerPlayer, yaw: number, pitch: number): void {
@@ -1015,7 +1139,7 @@ export class GameRoom {
       const side = player.seat === 0 ? -1 : 1;
       origin = {
         x: player.move.x + rightX(player.move.yaw) * 0.55 * side,
-        y: 1.25,
+        y: player.move.y + 1.25,
         z: player.move.z + rightZ(player.move.yaw) * 0.55 * side,
       };
     } else {
@@ -1052,6 +1176,7 @@ export class GameRoom {
       vehicleTargets.push({
         id: v.id,
         x: v.car.x,
+        y: v.heli ? v.heli.y : 0,
         z: v.car.z,
         yaw: v.car.yaw,
         width: vSpec.width,
@@ -1420,6 +1545,8 @@ export class GameRoom {
     let bestDist = Infinity;
     for (const vehicle of this.vehicles.values()) {
       if (vehicle.wrecked) continue;
+      // An airframe has to be on its skids before anyone can climb in.
+      if (vehicle.heli && vehicle.heli.y > 1.5) continue;
       let seat: number;
       if (vehicle.npcTraffic) {
         // NPC traffic may only be carjacked from the driver seat.
@@ -1480,6 +1607,22 @@ export class GameRoom {
     }
     this.clearSeat(player, vehicle);
 
+    if (vehicle.heli && vehicle.heli.y > 1.5) {
+      // Bailing out of a flying airframe: the jumper free-falls and may open a canopy.
+      player.move.x = vehicle.car.x;
+      player.move.z = vehicle.car.z;
+      player.move.y = Math.max(vehicle.heli.y, 0);
+      player.move.yaw = vehicle.car.yaw;
+      player.move.vx = vehicle.heli.vx * 0.5;
+      player.move.vz = vehicle.heli.vz * 0.5;
+      player.move.vy = 0;
+      player.move.onGround = false;
+      player.move.parachuting = false;
+      player.move.fallPeakY = player.move.y;
+      this.events.push({ k: 'exit', id: player.id, v: vehicle.id });
+      return;
+    }
+
     const offsets = [
       { dx: rightX(vehicle.car.yaw) * 2.9, dz: rightZ(vehicle.car.yaw) * 2.9 },
       { dx: -rightX(vehicle.car.yaw) * 2.9, dz: -rightZ(vehicle.car.yaw) * 2.9 },
@@ -1494,9 +1637,12 @@ export class GameRoom {
         break;
       }
     }
-    player.move.y = 0;
+    player.move.y = vehicle.heli ? vehicle.heli.y : 0;
     player.move.vx = 0;
     player.move.vz = 0;
+    player.move.vy = 0;
+    player.move.parachuting = false;
+    player.move.fallPeakY = player.move.y;
     this.events.push({ k: 'exit', id: player.id, v: vehicle.id });
   }
 
@@ -1814,6 +1960,9 @@ export class GameRoom {
       } else {
         player.sprayStopTime = 0;
         player.boosting = false;
+        if (player.move.parachuting && player.move.onGround) {
+          player.move.parachuting = false;
+        }
       }
       if (player.wanted > 0) {
         if (this.police.anyCopSees(player, this.city)) {
@@ -1849,11 +1998,13 @@ export class GameRoom {
 
   private tickVehicles(dt: number, now: number): void {
     const toRespawn: NonNullable<ServerVehicle['spawnSpot']>[] = [];
+    const helisToRespawn: NonNullable<ServerVehicle['helipadSpot']>[] = [];
     for (const [id, vehicle] of this.vehicles) {
       if (vehicle.wrecked) {
         if (now >= vehicle.wreckedAt + VEHICLE_DAMAGE.wreckDespawnSec) {
           this.vehicles.delete(id);
           if (vehicle.spawnSpot) toRespawn.push(vehicle.spawnSpot);
+          if (vehicle.helipadSpot) helisToRespawn.push(vehicle.helipadSpot);
         }
         continue;
       }
@@ -1861,6 +2012,11 @@ export class GameRoom {
       if (vehicle.explodeAt > 0 && now >= vehicle.explodeAt) {
         this.explodeVehicle(vehicle, null, now);
         continue;
+      }
+
+      if (vehicle.heli) {
+        this.tickAbandonedHeli(vehicle, dt, now);
+        if (vehicle.wrecked) continue;
       }
 
       if (vehicle.hp <= vehicle.maxHp * VEHICLE_DAMAGE.burnRatio) {
@@ -1900,6 +2056,7 @@ export class GameRoom {
           id,
           type: spot.type,
           car: createCarState(spot.x, spot.z, spot.yaw),
+          heli: null,
           driverId: null,
           passengers: [],
           hp: maxHp,
@@ -1912,9 +2069,77 @@ export class GameRoom {
         });
       }
     }
+
+    for (const spot of helisToRespawn) {
+      let blocked = false;
+      for (const p of this.players.values()) {
+        if (dist2XZ(p.move.x, p.move.z, spot.x, spot.z) < 36) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        for (const v of this.vehicles.values()) {
+          if (v.heli && dist2XZ(v.car.x, v.car.z, spot.x, spot.z) < 36) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) continue;
+      const id = this.allocateVehicleId();
+      const maxHp = VEHICLES[spot.type].maxHp;
+      this.vehicles.set(id, {
+        id,
+        type: spot.type,
+        car: createCarState(spot.x, spot.z, spot.yaw),
+        heli: createHeliState(spot.x, spot.z, spot.yaw),
+        driverId: null,
+        passengers: [],
+        hp: maxHp,
+        maxHp,
+        wrecked: false,
+        wreckedAt: 0,
+        explodeAt: 0,
+        tuning: createVehicleTuning(spot.type),
+        helipadSpot: spot,
+      });
+    }
+  }
+
+  /** An empty airframe sinks, hits the ground and detonates on a hard impact. */
+  private tickAbandonedHeli(vehicle: ServerVehicle, dt: number, now: number): void {
+    const state = vehicle.heli;
+    if (!state) return;
+    if (vehicle.driverId !== null) return;
+    if (state.y <= 0) return;
+
+    // Sink slowly at first so a near-ground airframe just settles, then fall.
+    for (let i = 0; i < 4; i++) {
+      const result = stepHelicopter(
+        state,
+        { throttle: 0, steer: 0, lift: -1, dt: dt / 4 },
+        vehicle.type,
+        this.city.colliders,
+      );
+      vehicle.car.x = state.x;
+      vehicle.car.z = state.z;
+      vehicle.car.yaw = state.yaw;
+      vehicle.car.speed = Math.hypot(state.vx, state.vz);
+      if (
+        result.groundImpact > HELI_PHYSICS.crashSpeed ||
+        result.impactSpeed > HELI_PHYSICS.crashSpeed
+      ) {
+        this.explodeVehicle(vehicle, null, now);
+        return;
+      }
+      if (state.y <= 0) break;
+    }
   }
 
   private checkVehicleRamming(vehicle: ServerVehicle, absSpeed: number, now: number): void {
+    // A helicopter flying overhead does not run anyone over.
+    if (vehicle.heli && vehicle.heli.y > 1) return;
     const hitRadius = VEHICLES[vehicle.type].radius + PLAYER.radius;
     const hitRadiusSq = hitRadius * hitRadius;
     const dmg = (absSpeed - VEHICLE_DAMAGE.ramMinSpeed) * VEHICLE_DAMAGE.ramDamageFactor;
@@ -1984,6 +2209,13 @@ export class GameRoom {
 
     const ex = vehicle.car.x;
     const ez = vehicle.car.z;
+    const ey = vehicle.heli ? vehicle.heli.y : 0;
+    if (vehicle.heli) {
+      vehicle.heli.y = 0;
+      vehicle.heli.vx = 0;
+      vehicle.heli.vz = 0;
+      vehicle.heli.vy = 0;
+    }
 
     if (vehicle.driverId !== null) {
       if (vehicle.driverId > 0) {
@@ -2021,7 +2253,7 @@ export class GameRoom {
     }
     vehicle.passengers.length = 0;
 
-    this.events.push({ k: 'explode', id: vehicle.id, x: r2(ex), y: 0.5, z: r2(ez) });
+    this.events.push({ k: 'explode', id: vehicle.id, x: r2(ex), y: r2(ey + 0.5), z: r2(ez) });
     this.civilians.alertExplosion(ex, ez, now);
     this.freemodeEvents.onVehicleExploded(vehicle.id, attacker, this);
 
@@ -2192,7 +2424,7 @@ export class GameRoom {
         vehicle.id,
         VEHICLES[vehicle.type].index,
         r2(vehicle.car.x),
-        0,
+        r2(vehicle.heli ? vehicle.heli.y : 0),
         r2(vehicle.car.z),
         r2(vehicle.car.yaw),
         r2(vehicle.car.speed),
@@ -2202,6 +2434,8 @@ export class GameRoom {
         this.vehicleLights(vehicle),
         tuningFlags(vehicle.tuning.engineLevel, vehicle.tuning.hasNitro, vehicle.tuning.hasArmor),
         vehicle.tuning.neonColor,
+        r2(vehicle.heli ? vehicle.heli.pitch : 0),
+        r2(vehicle.heli ? vehicle.heli.roll : 0),
       ]);
     }
 
@@ -2243,6 +2477,8 @@ export class GameRoom {
             drivenCar.tuning.hasArmor,
           )
         : 0,
+      altitude: r2(drivenCar?.heli ? drivenCar.heli.y : player.move.y),
+      parachuting: player.move.parachuting,
     };
     if (mission) self.mission = mission;
     const heist = this.heists.snapshotFor(player.id, this);
@@ -2314,6 +2550,7 @@ export class GameRoom {
       else if (Math.hypot(player.move.vx, player.move.vz) > 0.8) flags |= PLAYER_FLAG.moving;
       if (!player.move.onGround) flags |= PLAYER_FLAG.airborne;
       if (player.sprinting) flags |= PLAYER_FLAG.sprinting;
+      if (player.move.parachuting) flags |= PLAYER_FLAG.parachuting;
       if (isReloading(player.loadout, now)) flags |= PLAYER_FLAG.reloading;
     }
     return flags;

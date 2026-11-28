@@ -39,6 +39,16 @@ export interface SpawnPoint {
   z: number;
 }
 
+/** A concrete pad with a yellow `H`, where a helicopter waits for a pilot. */
+export interface Helipad {
+  x: number;
+  z: number;
+  yaw: number;
+  /** Pad radius in metres, matching the painted circle. */
+  radius: number;
+  type: VehicleType;
+}
+
 export type PoiKind =
   | 'ammu'
   | 'spray'
@@ -47,7 +57,8 @@ export type PoiKind =
   | 'delivery'
   | 'safehouse'
   | 'bank'
-  | 'fence';
+  | 'fence'
+  | 'helipad';
 
 export interface PoiPos {
   x: number;
@@ -86,6 +97,7 @@ export interface CityLayout {
   colliders: Aabb[];
   spawns: SpawnPoint[];
   parking: ParkingSpot[];
+  helipads: Helipad[];
   pois: PoiPoint[];
 }
 
@@ -275,6 +287,19 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
   const cappedParking = parking.slice(0, MAX_VEHICLES);
 
   const pois = generatePois(blocks, colliders, size, mulberry32(seed ^ 0x5afe));
+  const helipads = pickHelipads(blocks, colliders, pois, size, mulberry32(seed ^ 0x4e11));
+  for (let i = 0; i < helipads.length; i++) {
+    const pad = helipads[i];
+    pois.push({
+      id: pois.length + 1,
+      kind: 'helipad',
+      name: HELIPAD_NAMES[i] ?? `Bãi Đáp ${i + 1}`,
+      x: pad.x,
+      z: pad.z,
+      yaw: pad.yaw,
+      radius: pad.radius,
+    });
+  }
 
   const signature = [
     seed,
@@ -302,8 +327,57 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
     colliders,
     spawns,
     parking: cappedParking,
+    helipads,
     pois,
   };
+}
+
+const HELIPAD_NAMES = [
+  'Bãi Đáp Trung Tâm',
+  'Bãi Đáp Cảng',
+  'Bãi Đáp Ngoại Ô',
+];
+
+const HELIPAD_RADIUS = 7;
+const HELIPAD_COUNT = 3;
+
+/** Three open lots, spread across the map, that fit a painted landing pad. */
+function pickHelipads(
+  blocks: CityBlock[],
+  colliders: Aabb[],
+  pois: readonly PoiPoint[],
+  size: number,
+  rng: () => number,
+): Helipad[] {
+  const lots = blocks.filter((block) => block.kind === 'lot');
+  if (lots.length === 0) return [];
+
+  const pool = [...lots].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  const picked: Helipad[] = [];
+  const limit = size / 2 - HELIPAD_RADIUS - 2;
+  for (const lot of pool) {
+    if (picked.length >= HELIPAD_COUNT) break;
+    if (Math.abs(lot.x) > limit || Math.abs(lot.z) > limit) continue;
+    const blocked = colliders.some((box) => pointInsideAabb(lot.x, lot.z, box, HELIPAD_RADIUS + 1));
+    if (blocked) continue;
+    // A shop kiosk or safehouse already standing on this lot wins the spot.
+    const taken = pois.some(
+      (poi) => Math.hypot(poi.x - lot.x, poi.z - lot.z) < HELIPAD_RADIUS + poi.radius + 2,
+    );
+    if (taken) continue;
+    const tooClose = picked.some(
+      (pad) => Math.hypot(pad.x - lot.x, pad.z - lot.z) < HELIPAD_RADIUS * 8,
+    );
+    if (tooClose) continue;
+    picked.push({
+      x: Math.round(lot.x * 10) / 10,
+      z: Math.round(lot.z * 10) / 10,
+      yaw: Math.round(rng() * 4) * (Math.PI / 2),
+      radius: HELIPAD_RADIUS,
+      type: 'heli',
+    });
+  }
+  return picked;
 }
 
 interface PoiCandidate {

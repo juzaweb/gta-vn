@@ -39,6 +39,14 @@ export interface HudState {
   event?: FreemodeEventState | null;
   eventDist?: number;
   interactPrompt?: string | null;
+  /** Metres above the road of the flown airframe or the jumper. */
+  altitude?: number;
+  /** True while the canopy is open. */
+  parachuting?: boolean;
+  /** True while the player is free-falling on foot. */
+  falling?: boolean;
+  /** True when a space press would open the canopy right now. */
+  canDeployChute?: boolean;
   clock: string;
   weatherLabel: string;
   weatherIcon: string;
@@ -105,6 +113,11 @@ const TEMPLATE = /* html */ `
       <div class="hud-radio-key">N</div>
     </div>
     <div class="hud-interact" data-el="interact"></div>
+    <div class="hud-altitude" data-el="altitude">
+      <div class="hud-altitude-label">ALT</div>
+      <div class="hud-altitude-value" data-el="altitude-value">0m</div>
+      <div class="hud-altitude-hint" data-el="altitude-hint">[Space] Bung dù</div>
+    </div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
       <div class="hud-name"><span class="hud-gang" data-el="gangtag"></span><span data-el="playername">Tài xế</span></div>
@@ -127,7 +140,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · B băng đảng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe (nhảy khỏi trực thăng) · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · B băng đảng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -188,6 +201,9 @@ export class Hud {
   private readonly eventTimer: HTMLElement;
   private readonly eventMeta: HTMLElement;
   private readonly interactEl: HTMLElement;
+  private readonly altitudeEl: HTMLElement;
+  private readonly altitudeValue: HTMLElement;
+  private readonly altitudeHint: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
   private readonly radioEl: HTMLElement;
@@ -259,6 +275,9 @@ export class Hud {
     this.eventTimer = el(hud, 'event-timer');
     this.eventMeta = el(hud, 'event-meta');
     this.interactEl = el(hud, 'interact');
+    this.altitudeEl = el(hud, 'altitude');
+    this.altitudeValue = el(hud, 'altitude-value');
+    this.altitudeHint = el(hud, 'altitude-hint');
     this.toastEl = el(hud, 'toast');
     this.radioEl = el(hud, 'radio');
     this.radioName = el(hud, 'radio-name');
@@ -339,6 +358,26 @@ export class Hud {
     if (state.inVehicle) {
       this.seatEl.textContent = state.seat > 0 ? 'Ghế phụ' : 'Tài xế';
       this.seatEl.dataset.seat = String(state.seat);
+    }
+
+    // Altitude readout: only while flying or falling, so the road HUD stays clean.
+    const altitude = Math.max(0, state.altitude ?? 0);
+    const showAltitude =
+      !state.dead &&
+      (state.parachuting === true ||
+        (state.inVehicle === true && altitude > 0.5) ||
+        (state.falling === true && altitude > 1.2));
+    this.altitudeEl.classList.toggle('visible', showAltitude);
+    this.altitudeEl.classList.toggle('parachuting', state.parachuting === true);
+    if (showAltitude) {
+      this.altitudeValue.textContent = `${Math.round(altitude)}m`;
+      const hint = state.parachuting
+        ? 'Đang lượn · WASD để điều hướng'
+        : state.canDeployChute
+          ? '[Space] Bung dù'
+          : '';
+      this.altitudeHint.textContent = hint;
+      this.altitudeHint.classList.toggle('visible', hint.length > 0);
     }
     if (state.inVehicle) {
       const vhp = Math.max(0, Math.min(100, Math.round(state.vehicleHp)));

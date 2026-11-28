@@ -1112,6 +1112,58 @@ body {
   opacity: 1;
 }
 
+.hud-altitude {
+  position: absolute;
+  right: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  min-width: 92px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(8, 12, 18, 0.78);
+  border: 1px solid rgba(240, 180, 41, 0.45);
+  text-align: right;
+  pointer-events: none;
+}
+
+.hud-altitude.visible {
+  display: block;
+}
+
+.hud-altitude-label {
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+
+.hud-altitude-value {
+  font-family: Impact, 'Arial Black', system-ui, sans-serif;
+  font-size: 30px;
+  line-height: 1.05;
+  color: #ffd97a;
+}
+
+.hud-altitude-hint {
+  display: none;
+  margin-top: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: #9fe6b0;
+}
+
+.hud-altitude-hint.visible {
+  display: block;
+}
+
+.hud-altitude.parachuting {
+  border-color: rgba(155, 230, 176, 0.6);
+}
+
+.hud-altitude.parachuting .hud-altitude-value {
+  color: #9fe6b0;
+}
+
 .hud-toast {
   position: absolute;
   top: 122px;

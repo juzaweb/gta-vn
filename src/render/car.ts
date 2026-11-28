@@ -1,10 +1,23 @@
 import * as THREE from 'three';
-import { NEON_COLORS, VEHICLES } from '../../shared/config';
+import { HELI_PHYSICS, NEON_COLORS, VEHICLES } from '../../shared/config';
 import type { VehicleType } from '../../shared/config';
 
 const NITRO_FLAME_COLOR = 0x66d9ff;
 
-export class CarVisual {
+/** Everything the game loop drives on a vehicle mesh, cars and aircraft alike. */
+export interface VehicleVisual {
+  readonly group: THREE.Group;
+  setColorSeed(seed: number): void;
+  setWrecked(wrecked: boolean): void;
+  setHeadlights(on: boolean): void;
+  setNeon(neon: number): void;
+  setNitroFlames(active: boolean): void;
+  /** `engineOn` spools the rotors of an aircraft; cars ignore it. */
+  update(dt: number, speed: number, sirenActive?: boolean, engineOn?: boolean): void;
+  dispose(): void;
+}
+
+export class CarVisual implements VehicleVisual {
   readonly group = new THREE.Group();
   private readonly wheels: THREE.Mesh[] = [];
   private readonly disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
@@ -342,7 +355,7 @@ export class CarVisual {
     }
   }
 
-  update(dt: number, speed: number, sirenActive = false): void {
+  update(dt: number, speed: number, sirenActive = false, _engineOn = true): void {
     const spin = (speed * dt) / this.wheelRadius;
     for (const wheel of this.wheels) wheel.rotation.x -= spin;
     if (this.sirenRed && this.sirenBlue) {
@@ -367,4 +380,280 @@ export class CarVisual {
     this.group.parent?.remove(this.group);
     for (const item of this.disposables) item.dispose();
   }
+}
+
+/**
+ * Low-poly helicopter: cabin, tail boom, skids, a main rotor and a tail rotor
+ * that spool up with the engine and spin with the airspeed.
+ */
+export class HeliVisual implements VehicleVisual {
+  readonly group = new THREE.Group();
+  private readonly body = new THREE.Group();
+  private readonly disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
+  private readonly mainRotor = new THREE.Group();
+  private readonly tailRotor = new THREE.Group();
+  private readonly bodyMaterial: THREE.MeshStandardMaterial;
+  private readonly beaconMaterial: THREE.MeshStandardMaterial;
+  private readonly type: VehicleType;
+  private colorSeed: number;
+  private originalColor: number;
+  private wrecked = false;
+  private rotorAngle = 0;
+  private rotorSpeed = 0;
+  private beaconPhase = 0;
+
+  constructor(type: VehicleType, colorSeed: number) {
+    this.type = type;
+    this.colorSeed = colorSeed;
+    const spec = VEHICLES[type];
+    const color = spec.colors[Math.abs(colorSeed) % spec.colors.length];
+    this.originalColor = color;
+    this.bodyMaterial = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.5,
+      metalness: 0.3,
+    });
+    const glassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x1b2733,
+      roughness: 0.12,
+      metalness: 0.7,
+    });
+    const darkMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.9 });
+    const metalMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3c424a,
+      roughness: 0.55,
+      metalness: 0.55,
+    });
+    this.beaconMaterial = new THREE.MeshStandardMaterial({
+      color: 0xff3b30,
+      emissive: 0xff3b30,
+      emissiveIntensity: 0.4,
+      roughness: 0.35,
+    });
+    this.disposables.push(
+      this.bodyMaterial,
+      glassMaterial,
+      darkMaterial,
+      metalMaterial,
+      this.beaconMaterial,
+    );
+
+    this.group.add(this.body);
+
+    // Local layout: the nose points down -Z, the tail boom runs to +Z.
+    const nose = -spec.length / 2;
+    const tail = spec.length / 2;
+    const deckY = spec.height * 0.6;
+    const cabinLength = spec.length * 0.38;
+    const cabinZ = nose + cabinLength / 2 + 0.15;
+    const cabinRear = cabinZ + cabinLength / 2;
+    const cabinWidth = spec.width * 0.78;
+    const cabinHeight = spec.height * 0.6;
+
+    const cabin = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(cabinWidth, cabinHeight, cabinLength)),
+      this.bodyMaterial,
+    );
+    cabin.position.set(0, deckY, cabinZ);
+    cabin.castShadow = true;
+    cabin.receiveShadow = true;
+    this.body.add(cabin);
+
+    // Sloped nose so the airframe does not read as a plain crate.
+    const noseBlock = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(cabinWidth * 0.86, cabinHeight * 0.72, 1.2)),
+      this.bodyMaterial,
+    );
+    noseBlock.position.set(0, deckY - cabinHeight * 0.1, nose + 0.55);
+    noseBlock.rotation.x = -0.16;
+    this.body.add(noseBlock);
+
+    const windshield = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(cabinWidth * 0.82, cabinHeight * 0.5, 0.12)),
+      glassMaterial,
+    );
+    windshield.position.set(0, deckY + cabinHeight * 0.18, cabinZ - cabinLength / 2 - 0.02);
+    windshield.rotation.x = 0.24;
+    this.body.add(windshield);
+
+    // Side glass: a band across the front half only, so the cabin stays readable.
+    for (const side of [-1, 1]) {
+      const window = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(0.06, cabinHeight * 0.34, cabinLength * 0.44)),
+        glassMaterial,
+      );
+      window.position.set(side * (cabinWidth / 2 + 0.01), deckY + cabinHeight * 0.16, cabinZ);
+      this.body.add(window);
+    }
+
+    // Engine deck sitting on the cabin roof, under the rotor mast.
+    const deck = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(cabinWidth * 0.72, cabinHeight * 0.22, cabinLength * 0.7)),
+      darkMaterial,
+    );
+    deck.position.set(0, deckY + cabinHeight / 2 + cabinHeight * 0.11, cabinZ + cabinLength * 0.1);
+    deck.castShadow = true;
+    this.body.add(deck);
+
+    // Tail boom tapering from the cabin rear out to the fenestron.
+    const boomLength = tail - cabinRear - 0.6;
+    const boom = new THREE.Mesh(
+      this.geometry(new THREE.CylinderGeometry(0.13, cabinHeight * 0.42, boomLength, 8)),
+      this.bodyMaterial,
+    );
+    boom.rotation.x = -Math.PI / 2;
+    boom.position.set(0, deckY + cabinHeight * 0.1, cabinRear + boomLength / 2);
+    boom.castShadow = true;
+    this.body.add(boom);
+
+    const tailFin = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.12, spec.height * 0.44, 0.8)),
+      this.bodyMaterial,
+    );
+    tailFin.position.set(0, deckY + spec.height * 0.24, tail - 0.5);
+    tailFin.castShadow = true;
+    this.body.add(tailFin);
+
+    const stabilizer = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(spec.width * 0.78, 0.09, 0.5)),
+      this.bodyMaterial,
+    );
+    stabilizer.position.set(0, deckY + cabinHeight * 0.08, tail - 1.35);
+    this.body.add(stabilizer);
+
+    // Skids.
+    for (const side of [-1, 1]) {
+      const skid = new THREE.Mesh(
+        this.geometry(new THREE.CylinderGeometry(0.08, 0.08, cabinLength * 1.1, 6)),
+        metalMaterial,
+      );
+      skid.rotation.x = Math.PI / 2;
+      skid.position.set(side * cabinWidth * 0.42, 0.08, cabinZ);
+      skid.castShadow = true;
+      this.body.add(skid);
+
+      for (const dz of [-0.32, 0.32]) {
+        const strut = new THREE.Mesh(
+          this.geometry(new THREE.BoxGeometry(0.08, spec.height * 0.32, 0.08)),
+          metalMaterial,
+        );
+        strut.position.set(
+          side * cabinWidth * 0.38,
+          spec.height * 0.2,
+          cabinZ + dz * cabinLength,
+        );
+        strut.rotation.z = side * 0.2;
+        this.body.add(strut);
+      }
+    }
+
+    // Main rotor mast and blades.
+    const mastTop = deckY + cabinHeight / 2 + spec.height * 0.2;
+    const mast = new THREE.Mesh(
+      this.geometry(new THREE.CylinderGeometry(0.1, 0.1, spec.height * 0.32, 6)),
+      metalMaterial,
+    );
+    mast.position.set(0, mastTop, cabinZ + cabinLength * 0.1);
+    this.body.add(mast);
+
+    this.mainRotor.position.set(0, mastTop + spec.height * 0.16, cabinZ + cabinLength * 0.1);
+    for (let i = 0; i < 2; i++) {
+      const blade = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 2.6, 0.06, 0.26)),
+        darkMaterial,
+      );
+      blade.rotation.y = (i * Math.PI) / 2;
+      blade.castShadow = true;
+      this.mainRotor.add(blade);
+    }
+    this.body.add(this.mainRotor);
+
+    // Tail rotor, spinning on the X axis at the very back.
+    this.tailRotor.position.set(0.16, deckY + spec.height * 0.24, tail - 0.5);
+    for (let i = 0; i < 2; i++) {
+      const blade = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(0.05, 0.95, 0.12)),
+        darkMaterial,
+      );
+      blade.rotation.x = (i * Math.PI) / 2;
+      this.tailRotor.add(blade);
+    }
+    this.body.add(this.tailRotor);
+
+    const beacon = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.16, 0.12, 0.16)),
+      this.beaconMaterial,
+    );
+    beacon.position.set(0, deckY + cabinHeight / 2 + cabinHeight * 0.22, cabinZ - cabinLength * 0.3);
+    this.body.add(beacon);
+
+    this.group.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+  }
+
+  private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
+    this.disposables.push(geometry);
+    return geometry;
+  }
+
+  setColorSeed(seed: number): void {
+    if (this.colorSeed === seed) return;
+    this.colorSeed = seed;
+    const spec = VEHICLES[this.type];
+    this.originalColor = spec.colors[Math.abs(seed) % spec.colors.length];
+    if (!this.wrecked) this.bodyMaterial.color.setHex(this.originalColor);
+  }
+
+  setWrecked(wrecked: boolean): void {
+    if (this.wrecked === wrecked) return;
+    this.wrecked = wrecked;
+    if (wrecked) {
+      this.bodyMaterial.color.setHex(0x222428);
+      this.bodyMaterial.roughness = 0.95;
+      this.bodyMaterial.metalness = 0.08;
+      this.beaconMaterial.emissiveIntensity = 0;
+    } else {
+      this.bodyMaterial.color.setHex(this.originalColor);
+      this.bodyMaterial.roughness = 0.5;
+      this.bodyMaterial.metalness = 0.3;
+    }
+  }
+
+  setHeadlights(_on: boolean): void {}
+
+  setNeon(_neon: number): void {}
+
+  setNitroFlames(_active: boolean): void {}
+
+  update(dt: number, speed: number, _sirenActive = false, engineOn = true): void {
+    const target = this.wrecked ? 0 : engineOn ? 1 : 0;
+    this.rotorSpeed += (target - this.rotorSpeed) * (1 - Math.exp(-2.4 * dt));
+    const spin =
+      HELI_PHYSICS.rotorIdle +
+      Math.min(1, Math.abs(speed) / 20) * (HELI_PHYSICS.rotorMax - HELI_PHYSICS.rotorIdle);
+    this.rotorAngle += this.rotorSpeed * spin * dt;
+    this.mainRotor.rotation.y = this.rotorAngle;
+    this.tailRotor.rotation.x = this.rotorAngle * 1.9;
+
+    if (!this.wrecked) {
+      this.beaconPhase += dt * 5;
+      this.beaconMaterial.emissiveIntensity =
+        0.2 + Math.max(0, Math.sin(this.beaconPhase)) * 2.4 * this.rotorSpeed;
+    }
+  }
+
+  dispose(): void {
+    this.group.parent?.remove(this.group);
+    for (const item of this.disposables) item.dispose();
+  }
+}
+
+export function createVehicleVisual(type: VehicleType, colorSeed: number): VehicleVisual {
+  return type === 'heli' || type === 'police_heli'
+    ? new HeliVisual(type, colorSeed)
+    : new CarVisual(type, colorSeed);
 }

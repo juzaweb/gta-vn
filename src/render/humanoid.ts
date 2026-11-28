@@ -17,6 +17,9 @@ export class Humanoid {
   private readonly legRight: THREE.Group;
   private readonly weapons: THREE.Group[] = [];
   private weaponIndex = 1;
+  private readonly canopy: THREE.Group;
+  private parachuting = false;
+  private canopyPhase = 0;
   private readonly nameSprite: THREE.Sprite;
   private nameCanvas: HTMLCanvasElement;
   private nameTexture: THREE.CanvasTexture;
@@ -47,6 +50,8 @@ export class Humanoid {
     this.armRight = this.limb(0.33, 1.46, 0.14, 0.58, 0.16, jacketMaterial, skinMaterial);
 
     this.buildWeapons();
+    this.canopy = this.buildCanopy();
+    this.group.add(this.canopy);
 
     this.nameCanvas = document.createElement('canvas');
     this.nameCanvas.width = 256;
@@ -149,6 +154,69 @@ export class Humanoid {
     );
     badge.position.set(0, 1.92, -0.16);
     this.body.add(capBrim, badge);
+  }
+
+  /** Canopy and rigging, hidden until the character opens a parachute. */
+  private buildCanopy(): THREE.Group {
+    const group = new THREE.Group();
+    group.position.y = 2.75;
+    group.visible = false;
+
+    const canopyMaterial = new THREE.MeshStandardMaterial({
+      color: 0xe8503a,
+      roughness: 0.72,
+      metalness: 0.02,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    const panelMaterial = new THREE.MeshStandardMaterial({
+      color: 0xf7f3e8,
+      roughness: 0.7,
+      metalness: 0.02,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    const lineMaterial = new THREE.MeshBasicMaterial({ color: 0x2b2f36 });
+    this.disposables.push(canopyMaterial, panelMaterial, lineMaterial);
+
+    const shell = new THREE.Mesh(
+      this.geometry(new THREE.SphereGeometry(2.1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.42)),
+      canopyMaterial,
+    );
+    shell.scale.set(1, 0.62, 1);
+    shell.position.y = 0.55;
+    shell.castShadow = true;
+    group.add(shell);
+
+    for (const side of [-1, 1]) {
+      const panel = new THREE.Mesh(
+        this.geometry(new THREE.SphereGeometry(2.08, 10, 4, side > 0 ? 0 : Math.PI, Math.PI * 0.5, 0, Math.PI * 0.34)),
+        panelMaterial,
+      );
+      panel.scale.set(1, 0.63, 1);
+      panel.position.y = 0.55;
+      group.add(panel);
+    }
+
+    for (const angle of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+      const line = new THREE.Mesh(
+        this.geometry(new THREE.CylinderGeometry(0.012, 0.012, 2.1, 3)),
+        lineMaterial,
+      );
+      line.position.set(Math.cos(angle) * 1.05, -0.4, Math.sin(angle) * 1.05);
+      line.rotation.z = Math.cos(angle) * 0.34;
+      line.rotation.x = -Math.sin(angle) * 0.34;
+      group.add(line);
+    }
+
+    return group;
+  }
+
+  /** Shows the canopy while the character is gliding down. */
+  setParachuting(parachuting: boolean): void {
+    if (this.parachuting === parachuting) return;
+    this.parachuting = parachuting;
+    this.canopy.visible = parachuting && !this.dead;
   }
 
   private buildWeapons(): void {
@@ -259,8 +327,7 @@ export class Humanoid {
     this.setWeapon(this.weaponIndex);
   }
 
-  setWeapon(index: number): void {
-    this.weaponIndex = index;
+  setWeapon(index: number): void {    this.weaponIndex = index;
     for (let i = 0; i < this.weapons.length; i++) {
       this.weapons[i].visible = !this.dead && i === index;
     }
@@ -352,11 +419,13 @@ export class Humanoid {
       this.body.rotation.z = Math.PI / 2;
       this.body.position.y = 0.22;
       this.nameSprite.visible = false;
+      this.canopy.visible = false;
       for (const weapon of this.weapons) weapon.visible = false;
     } else {
       this.body.rotation.z = 0;
       this.body.position.y = 0;
       this.nameSprite.visible = true;
+      this.canopy.visible = this.parachuting;
       this.setWeapon(this.weaponIndex);
     }
   }
@@ -375,8 +444,15 @@ export class Humanoid {
     if (airborne) {
       this.legLeft.rotation.x = -0.55;
       this.legRight.rotation.x = 0.35;
-      this.armLeft.rotation.x = -0.7;
-      this.armRight.rotation.x = -0.7;
+      this.armLeft.rotation.x = this.parachuting ? -2.5 : -0.7;
+      this.armRight.rotation.x = this.parachuting ? -2.5 : -0.7;
+    }
+
+    if (this.parachuting) {
+      this.canopyPhase += dt * 1.6;
+      this.canopy.rotation.z = Math.sin(this.canopyPhase) * 0.09;
+      this.canopy.rotation.x = Math.cos(this.canopyPhase * 0.8) * 0.06;
+      this.canopy.position.y = 2.75 + Math.sin(this.canopyPhase * 1.3) * 0.08;
     }
 
     this.torso.position.y =

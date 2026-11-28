@@ -122,6 +122,38 @@ describe('protocol validation', () => {
     expect(parseClientMessage(JSON.stringify({ ...base, boost: 'yes' })).ok).toBe(false);
   });
 
+  it('validates and defaults the helicopter collective', () => {
+    const base = {
+      t: 'input',
+      seq: 1,
+      dt: 1 / 30,
+      forward: 0,
+      strafe: 0,
+      yaw: 0,
+      pitch: 0,
+      jump: false,
+      sprint: false,
+      throttle: 0,
+      steer: 0,
+      handbrake: false,
+      weapon: 0,
+      lights: false,
+    };
+    const idle = parseClientMessage(JSON.stringify(base));
+    expect(idle.ok).toBe(true);
+    if (idle.ok && idle.msg.t === 'input') expect(idle.msg.lift).toBe(0);
+
+    const climb = parseClientMessage(JSON.stringify({ ...base, lift: 1 }));
+    expect(climb.ok).toBe(true);
+    if (climb.ok && climb.msg.t === 'input') expect(climb.msg.lift).toBe(1);
+
+    const sink = parseClientMessage(JSON.stringify({ ...base, lift: -0.5 }));
+    if (sink.ok && sink.msg.t === 'input') expect(sink.msg.lift).toBe(-0.5);
+
+    expect(parseClientMessage(JSON.stringify({ ...base, lift: 3 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ ...base, lift: 'up' })).ok).toBe(false);
+  });
+
   it('validates tune messages and clamps the neon palette index', () => {
     const nitro = parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'nitro' }));
     expect(nitro.ok).toBe(true);

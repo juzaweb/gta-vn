@@ -5,6 +5,8 @@ import {
   DRIVEBY_WEAPONS,
   HEISTS,
   INPUT_STEP,
+  isHeliType,
+  PARACHUTE,
   PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
@@ -15,7 +17,7 @@ import {
   WEAPONS,
   WEAPON_BY_INDEX,
 } from '../../shared/config';
-import type { WeatherKind } from '../../shared/config';
+import type { VehicleType, WeatherKind } from '../../shared/config';
 import { angleLerp, damp } from '../../shared/math';
 import type { Aabb } from '../../shared/math';
 import {
@@ -44,7 +46,8 @@ import type {
 import type { GangRequest, NetClient, NetStatus } from '../net/client';
 import { SnapshotTimeline } from '../net/interpolation';
 import { Predictor } from '../net/prediction';
-import { CarVisual } from '../render/car';
+import { createVehicleVisual } from '../render/car';
+import type { VehicleVisual } from '../render/car';
 import { createCityRender } from '../render/city';
 import type { CityRender } from '../render/city';
 import { Effects } from '../render/effects';
@@ -75,7 +78,7 @@ interface RemotePlayer {
 }
 
 interface VehicleEntry {
-  visual: CarVisual;
+  visual: VehicleVisual;
   lastSeen: number;
   fxTimer: number;
 }
@@ -139,6 +142,9 @@ export class Game {
   private nitroFxTimer = 0;
   private lastHeistHeat = 0;
   private drillHold = 0;
+  private flightFxTimer = 0;
+  /** Loudest nearby airframe this frame, `0..1`, drives the rotor loop. */
+  private nearestRotorVolume = 0;
   private frames = 0;
   private fpsTimer = 0;
   private fps = 60;
@@ -431,7 +437,9 @@ export class Game {
     }
     this.carYawVisual = this.predictor.car
       ? angleLerp(this.carYawVisual, this.predictor.car.yaw, 1 - Math.exp(-22 * dt))
-      : this.camera.yaw;
+      : this.predictor.heli && (this.selfSnapshot?.seat ?? -1) <= 0
+        ? angleLerp(this.carYawVisual, this.predictor.heli.yaw, 1 - Math.exp(-16 * dt))
+        : this.camera.yaw;
 
     this.camera.update(
       this.sceneBundle.camera,
@@ -440,6 +448,8 @@ export class Game {
       this.colliders,
       inVehicle,
       this.predictor.boosting,
+      self?.altitude ?? 0,
+      self?.parachuting ?? false,
     );
     this.sceneBundle.followPlayer(this.visual.x, this.visual.z);
 
@@ -458,6 +468,7 @@ export class Game {
         this.avatar.group.position.copy(this.visual);
         this.avatar.group.rotation.y = this.camera.yaw;
         this.avatar.setWeapon(self.weapon);
+        this.avatar.setParachuting(self.parachuting);
         const planar = Math.hypot(target.vx, target.vz);
         this.avatar.update(dt, planar > 0.6, planar > 5.6, !target.onGround);
       }
@@ -566,9 +577,22 @@ export class Game {
 
     const carSpeed = this.predictor.car?.speed ?? 0;
     const carMaxSpeed = VEHICLES[this.predictor.carType].maxSpeed;
-    this.audio.engine(carSpeed, carMaxSpeed, inVehicle);
-    this.audio.turbo(this.predictor.boosting, Math.abs(carSpeed) / carMaxSpeed);
+    const flyingHeli = this.predictor.heli !== null && (self?.seat ?? -1) === 0;
+    if (!flyingHeli) {
+      this.audio.engine(carSpeed, carMaxSpeed, inVehicle);
+      this.audio.turbo(this.predictor.boosting, Math.abs(carSpeed) / carMaxSpeed);
+    } else {
+      // A pilot hears the airframe they are sitting in, never a car engine.
+      this.audio.engine(0, carMaxSpeed, false);
+      this.audio.turbo(false, 0);
+      const rotor = this.predictor.heli?.rotor ?? 0;
+      this.nearestRotorVolume = Math.max(this.nearestRotorVolume, 0.55 + rotor * 0.45);
+    }
+    // `syncVehicles` collected the loudest nearby airframe before this point.
+    this.audio.helicopter(this.nearestRotorVolume);
+    this.nearestRotorVolume = 0;
     this.updateSirenAudio();
+    this.updateFlightAudio(dt, self);
 
     this.updateMinimap();
     this.updateHud(dt, self);
@@ -587,6 +611,7 @@ export class Game {
     const sprint = this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight');
     const inVehicle = self.inVehicle !== 0;
     const driving = self.seat === 0;
+    const heli = driving && isHeliType(this.predictor.carType);
     const jump = this.input.consumeJump();
     const boostDown = this.input.isBoostDown();
 
@@ -617,10 +642,11 @@ export class Game {
       sprint,
       throttle: driving ? forward : 0,
       steer: driving ? -strafe : 0,
-      handbrake: driving && this.input.isKeyDown('Space'),
+      handbrake: driving && !heli && this.input.isKeyDown('Space'),
       weapon: nextWeapon,
       lights: this.headlightsOn(),
-      boost: inVehicle && boostDown,
+      boost: inVehicle && !heli && boostDown,
+      lift: heli ? this.input.heliLift() : 0,
     };
 
     const bagSlow =
@@ -763,6 +789,7 @@ export class Game {
       remote.humanoid.group.rotation.y = pose.yaw;
       remote.humanoid.setDead((pose.flags & PLAYER_FLAG.dead) !== 0);
       remote.humanoid.setWeapon(pose.weapon);
+      remote.humanoid.setParachuting((pose.flags & PLAYER_FLAG.parachuting) !== 0);
       remote.humanoid.update(
         dt,
         (pose.flags & PLAYER_FLAG.moving) !== 0,
@@ -795,7 +822,7 @@ export class Game {
 
       let entry = this.vehicleVisuals.get(id);
       if (!entry) {
-        const visual = new CarVisual(VEHICLE_BY_INDEX[pose.type] ?? 'sedan', id);
+        const visual = createVehicleVisual(VEHICLE_BY_INDEX[pose.type] ?? 'sedan', id);
         this.sceneBundle.scene.add(visual.group);
         entry = { visual, lastSeen: nowMs, fxTimer: 0 };
         this.vehicleVisuals.set(id, entry);
@@ -807,26 +834,34 @@ export class Game {
       entry.visual.setNeon(pose.neon);
       entry.visual.setNitroFlames(false);
 
+      const isAircraft = isHeliType(VEHICLE_BY_INDEX[pose.type] ?? 'sedan');
       let vx = pose.x;
       let vz = pose.z;
       if (id === selfVehicle && selfSeat === 0) {
         vx = this.visual.x;
         vz = this.visual.z;
       } else {
-        entry.visual.group.position.set(pose.x, 0, pose.z);
-        entry.visual.group.rotation.y = pose.yaw;
-        entry.visual.update(dt, pose.speed, pose.type === 3 && pose.driverId !== 0 && pose.hp > 0);
+        entry.visual.group.position.set(pose.x, pose.y, pose.z);
+        entry.visual.group.rotation.set(pose.pitch, pose.yaw, pose.roll, 'YXZ');
+        entry.visual.update(dt, pose.speed, pose.type === 3 && pose.driverId !== 0 && pose.hp > 0, true);
       }
 
       if (pose.hp > 0 && pose.hp <= 50) {
         entry.fxTimer += dt;
         if (entry.fxTimer >= 0.12) {
           entry.fxTimer = 0;
-          this.effects.smoke(vx, 0.9, vz);
+          this.effects.smoke(vx, pose.y + 0.9, vz);
           if (pose.hp <= 20) {
-            this.effects.flame(vx, 0.95, vz);
+            this.effects.flame(vx, pose.y + 0.95, vz);
           }
         }
+      }
+
+      // Remember the closest powered airframe so the rotor loop can follow it.
+      if (isAircraft && pose.hp > 0) {
+        const dist = Math.hypot(pose.x - this.visual.x, pose.z - this.visual.z);
+        const volume = Math.max(0, 1 - dist / 60);
+        if (volume > this.nearestRotorVolume) this.nearestRotorVolume = volume;
       }
     }
 
@@ -834,18 +869,21 @@ export class Game {
       const entry = this.vehicleVisuals.get(selfVehicle);
       if (entry) {
         const selfVehHp = latest.vehicles.get(selfVehicle)?.[8] ?? 100;
-        entry.visual.group.position.set(this.visual.x, 0, this.visual.z);
-        entry.visual.group.rotation.y = this.carYawVisual;
+        const aircraft = isHeliType(this.predictor.carType);
+        const heli = this.predictor.heli;
+        entry.visual.group.position.set(this.visual.x, this.visual.y, this.visual.z);
+        entry.visual.group.rotation.set(heli?.pitch ?? 0, this.carYawVisual, heli?.roll ?? 0, 'YXZ');
         entry.visual.update(
           dt,
           this.predictor.car?.speed ?? 0,
           this.predictor.carType === 'police' && selfVehHp > 0,
+          !aircraft || (heli?.rotor ?? 1) > 0.02,
         );
-        const headlights = this.headlightsOn() && selfVehHp > 0;
+        const headlights = !aircraft && this.headlightsOn() && selfVehHp > 0;
         entry.visual.setHeadlights(headlights);
         entry.visual.setNeon(latest.vehicles.get(selfVehicle)?.[12] ?? 0);
-        entry.visual.setNitroFlames(this.predictor.boosting && selfVehHp > 0);
-        if (this.predictor.boosting && selfVehHp > 0) {
+        entry.visual.setNitroFlames(!aircraft && this.predictor.boosting && selfVehHp > 0);
+        if (!aircraft && this.predictor.boosting && selfVehHp > 0) {
           this.emitNitroTrail(dt);
         }
         if (headlights) {
@@ -868,6 +906,20 @@ export class Game {
         this.vehicleVisuals.delete(id);
       }
     }
+  }
+
+  private updateFlightAudio(dt: number, self: SelfSnapshot | null): void {
+    const jumpY = self && self.inVehicle === 0 ? self.y : 0;
+    const falling = jumpY > 1.2;
+    if (!falling) {
+      this.audio.wind(0);
+      return;
+    }
+    this.flightFxTimer += dt;
+    if (this.flightFxTimer < 0.08) return;
+    this.flightFxTimer = 0;
+    const rush = self?.parachuting ? 0.4 : Math.min(1, 0.45 + jumpY / 45);
+    this.audio.wind(rush);
   }
 
   private emitNitroTrail(dt: number): void {
@@ -1195,6 +1247,8 @@ export class Game {
         if (!state) interactPrompt = `[E] ${nearPoi.name}`;
         else if (state.owned || state.shared) interactPrompt = `[E] Nghỉ tại ${nearPoi.name}`;
         else interactPrompt = `[E] Mua ${nearPoi.name} ($${state.price})`;
+      } else if (nearPoi.kind === 'helipad' && self.inVehicle === 0) {
+        interactPrompt = `[F] Lên trực thăng · ${nearPoi.name}`;
       }
     }
 
@@ -1232,6 +1286,15 @@ export class Game {
         ? Math.hypot(this.freemodeEvent.x - this.visual.x, this.freemodeEvent.z - this.visual.z)
         : undefined,
       interactPrompt,
+      altitude: self?.altitude ?? 0,
+      parachuting: self?.parachuting ?? false,
+      falling: !!self && !self.dead && self.inVehicle === 0 && self.y > 1.2,
+      canDeployChute:
+        !!self &&
+        !self.dead &&
+        self.inVehicle === 0 &&
+        !self.parachuting &&
+        (self.vy < -PARACHUTE.minDeployFallSpeed && self.y > PARACHUTE.minDeployHeight),
       clock: formatWorldTime(this.worldTime),
       weatherLabel: weatherLabel(this.weather),
       weatherIcon: weatherIcon(this.weather),

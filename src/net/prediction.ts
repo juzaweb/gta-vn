@@ -1,7 +1,9 @@
-import { VEHICLE_BY_INDEX, VEHICLE_TUNING_FLAG } from '../../shared/config';
+import { isHeliType, VEHICLE_BY_INDEX, VEHICLE_TUNING_FLAG } from '../../shared/config';
 import type { VehicleType } from '../../shared/config';
 import type { Aabb } from '../../shared/math';
 import type { InputMessage, SelfSnapshot, VehicleRow } from '../../shared/protocol';
+import { createHeliState, stepHelicopter } from '../../shared/sim/helicopter';
+import type { HeliState } from '../../shared/sim/helicopter';
 import { createPlayerState, stepPlayer } from '../../shared/sim/player';
 import type { PlayerMoveState } from '../../shared/sim/player';
 import { createCarState, stepVehicle, tickNitro } from '../../shared/sim/vehicle';
@@ -9,7 +11,7 @@ import type { CarState } from '../../shared/sim/vehicle';
 
 interface PendingStep {
   seq: number;
-  mode: 'foot' | 'car' | 'locked';
+  mode: 'foot' | 'car' | 'heli' | 'locked';
   message: InputMessage;
   /** Resolved once when the input was sampled so replays stay deterministic. */
   nitroActive: boolean;
@@ -18,6 +20,8 @@ interface PendingStep {
 export class Predictor {
   state: PlayerMoveState;
   car: CarState | null = null;
+  /** Flight state of the airframe the local player is piloting. */
+  heli: HeliState | null = null;
   carId = 0;
   carType: VehicleType = 'sedan';
   /** -1 on foot, 0 = driver, >= 1 = passenger. */
@@ -37,6 +41,7 @@ export class Predictor {
   reset(x: number, z: number, yaw: number): void {
     this.state = createPlayerState(x, z, yaw);
     this.car = null;
+    this.heli = null;
     this.carId = 0;
     this.seat = -1;
     this.pending.length = 0;
@@ -47,9 +52,11 @@ export class Predictor {
   }
 
   step(message: InputMessage, colliders: readonly Aabb[]): void {
+    const mode: PendingStep['mode'] =
+      this.seat > 0 ? 'locked' : this.heli ? 'heli' : this.car ? 'car' : 'foot';
     const pending: PendingStep = {
       seq: message.seq,
-      mode: this.seat > 0 ? 'locked' : this.car ? 'car' : 'foot',
+      mode,
       message,
       nitroActive: this.car ? this.resolveBoost(message) : false,
     };
@@ -72,6 +79,29 @@ export class Predictor {
     const message = step.message;
     if (step.mode === 'locked') {
       // Passengers are driven by the server: position comes from snapshots only.
+      return;
+    }
+    if (step.mode === 'heli') {
+      if (!this.heli) return;
+      stepHelicopter(
+        this.heli,
+        {
+          throttle: message.throttle,
+          steer: message.steer,
+          lift: message.lift ?? 0,
+          dt: message.dt,
+        },
+        this.carType,
+        colliders,
+      );
+      this.state.x = this.heli.x;
+      this.state.y = this.heli.y;
+      this.state.z = this.heli.z;
+      this.state.yaw = this.heli.yaw;
+      this.state.vx = 0;
+      this.state.vz = 0;
+      this.state.vy = 0;
+      this.state.onGround = this.heli.y <= 0.001;
       return;
     }
     if (step.mode === 'car') {
@@ -132,24 +162,40 @@ export class Predictor {
       if (row) {
         this.carType = VEHICLE_BY_INDEX[row[1]] ?? 'sedan';
         this.carId = self.inVehicle;
-        if (!this.car) {
-          this.car = createCarState(row[2], row[4], row[5]);
+        if (isHeliType(this.carType)) {
+          this.car = null;
+          if (!this.heli) {
+            this.heli = createHeliState(row[2], row[4], row[5], row[3]);
+          } else {
+            this.heli.x = row[2];
+            this.heli.y = row[3];
+            this.heli.z = row[4];
+            this.heli.yaw = row[5];
+          }
         } else {
-          this.car.x = row[2];
-          this.car.z = row[4];
-          this.car.yaw = row[5];
+          this.heli = null;
+          if (!this.car) {
+            this.car = createCarState(row[2], row[4], row[5]);
+          } else {
+            this.car.x = row[2];
+            this.car.z = row[4];
+            this.car.yaw = row[5];
+          }
+          this.car.speed = row[6];
+          this.car.steer = 0;
         }
-        this.car.speed = row[6];
-        this.car.steer = 0;
-      } else if (!this.car || this.carId !== self.inVehicle) {
+      } else if (this.carId !== self.inVehicle) {
         this.carId = self.inVehicle;
-        this.car = createCarState(self.x, self.z, self.yaw);
+        this.car = null;
+        this.heli = null;
+        this.state.y = self.y;
       }
       this.engineLevel = self.tuning & VEHICLE_TUNING_FLAG.engineMask;
       this.hasNitro = (self.tuning & VEHICLE_TUNING_FLAG.nitro) !== 0;
       this.nitro = self.nitro;
     } else {
       this.car = null;
+      this.heli = null;
       this.carId = 0;
       this.engineLevel = 0;
       this.hasNitro = false;
@@ -164,11 +210,21 @@ export class Predictor {
     this.state.vy = self.vy;
     this.state.vz = self.vz;
     this.state.yaw = self.yaw;
-    this.state.onGround = self.y <= 0.001;
+    this.state.parachuting = self.parachuting;
+    this.state.onGround = self.y <= 0.001 && !self.parachuting;
+    // The server owns the drop peak: a client that reconnects mid-fall must not
+    // invent damage from a peak it never saw.
+    this.state.fallPeakY = self.y;
 
     this.pending = this.pending.filter((step) => step.seq > self.seq);
     for (const step of this.pending) this.applyStep(step, colliders);
 
+    if (this.heli && this.seat <= 0) {
+      this.state.x = this.heli.x;
+      this.state.y = this.heli.y;
+      this.state.z = this.heli.z;
+      this.state.yaw = this.heli.yaw;
+    }
     if (this.car && this.seat <= 0) {
       this.state.x = this.car.x;
       this.state.z = this.car.z;

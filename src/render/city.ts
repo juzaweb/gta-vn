@@ -385,6 +385,7 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   safehouse: 0x4bd488,
   bank: 0xf5c518,
   fence: 0xc084fc,
+  helipad: 0xf0b429,
 };
 
 function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
@@ -409,6 +410,8 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
 
     if (poi.kind === 'safehouse') {
       addSafehouseBuilding(poi, color, ringMat, group);
+    } else if (poi.kind === 'helipad') {
+      addHelipad(poi, group, ringMat);
     } else {
       const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
       const beamMat = new THREE.MeshBasicMaterial({
@@ -483,6 +486,61 @@ function addBankFacade(poi: PoiPoint, color: number, group: THREE.Group): void {
   door.position.set(body.position.x, 1.25, body.position.z + depth / 2 + 0.14);
 
   group.add(body, sign, door);
+}
+
+/** Concrete helipad with a painted yellow `H` and a low windsock mast. */
+function addHelipad(poi: PoiPoint, group: THREE.Group, ringMat: THREE.MeshBasicMaterial): void {
+  ringMat.opacity = 0;
+  const radius = poi.radius;
+
+  const slabMaterial = new THREE.MeshStandardMaterial({ color: 0x4a4e55, roughness: 0.92 });
+  const slabGeometry = new THREE.CylinderGeometry(radius, radius, 0.16, 32);
+  const slab = new THREE.Mesh(slabGeometry, slabMaterial);
+  slab.position.y = 0.08;
+  slab.receiveShadow = true;
+  group.add(slab);
+
+  const paintMaterial = new THREE.MeshBasicMaterial({
+    color: 0xf0b429,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const ringGeometry = new THREE.RingGeometry(radius * 0.74, radius * 0.86, 40);
+  ringGeometry.rotateX(-Math.PI / 2);
+  const ring = new THREE.Mesh(ringGeometry, paintMaterial);
+  ring.position.y = 0.17;
+  group.add(ring);
+
+  // The `H`: two uprights and a crossbar, all laid flat on the slab.
+  const bar = radius * 0.16;
+  const span = radius * 0.62;
+  for (const side of [-1, 1]) {
+    const upright = new THREE.Mesh(new THREE.PlaneGeometry(bar, span), paintMaterial);
+    upright.rotation.x = -Math.PI / 2;
+    upright.position.set(side * radius * 0.28, 0.17, 0);
+    group.add(upright);
+  }
+  const crossbar = new THREE.Mesh(new THREE.PlaneGeometry(radius * 0.56, bar), paintMaterial);
+  crossbar.rotation.x = -Math.PI / 2;
+  crossbar.position.y = 0.17;
+  group.add(crossbar);
+
+  const mastMaterial = new THREE.MeshStandardMaterial({ color: 0x2b3037, roughness: 0.7 });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.4, 6), mastMaterial);
+  mast.position.set(radius * 0.92, 1.7, radius * 0.92);
+  mast.castShadow = true;
+  group.add(mast);
+
+  const sockMaterial = new THREE.MeshBasicMaterial({ color: 0xff7b00, side: THREE.DoubleSide });
+  const sock = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.15, 8, 1, true), sockMaterial);
+  sock.rotation.z = Math.PI / 2;
+  sock.position.set(radius * 0.92 - 0.7, 3.3, radius * 0.92);
+  group.add(sock);
 }
 
 /** A small apartment block with a lit doorway, a garage and a house sign. */

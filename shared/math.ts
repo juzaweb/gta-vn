@@ -104,6 +104,7 @@ export function pointInsideAabb(x: number, z: number, box: Aabb, margin = 0): bo
 
 /**
  * Push a circle out of axis-aligned boxes on the XZ plane. Mutates `pos`.
+ * Boxes whose top is at or below `feetY` are walked over, not blocked.
  * Returns true when a collision was resolved.
  */
 export function resolveCircle(
@@ -111,11 +112,13 @@ export function resolveCircle(
   radius: number,
   boxes: readonly Aabb[],
   iterations = 2,
+  feetY = 0,
 ): boolean {
   let hit = false;
   for (let pass = 0; pass < iterations; pass++) {
     let moved = false;
     for (const box of boxes) {
+      if (box.maxY <= feetY + 0.02) continue;
       const closestX = clamp(pos.x, box.minX, box.maxX);
       const closestZ = clamp(pos.z, box.minZ, box.maxZ);
       const dx = pos.x - closestX;

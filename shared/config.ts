@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -34,6 +34,9 @@ export const WORLD: WorldConfig = {
   roadWidth: 16,
   sidewalk: 3,
 };
+
+/** Half width of the playable city square; flight is clamped inside it. */
+export const WORLD_HALF_SIZE = (WORLD.blocksX * (WORLD.blockSize + WORLD.roadWidth)) / 2;
 
 export const PLAYER = {
   radius: 0.4,
@@ -177,7 +180,12 @@ export const GRENADE = {
   groundFriction: 0.9,
 } as const;
 
-export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police';
+export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police' | 'heli' | 'police_heli';
+
+/** Aircraft fly in 3D instead of driving on the road plane. */
+export function isHeliType(type: VehicleType): boolean {
+  return type === 'heli' || type === 'police_heli';
+}
 
 export interface SeatOffset {
   /** Lateral offset in vehicle local space (right is positive). */
@@ -296,10 +304,109 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
       { x: 0.45, z: 0.85 },
     ],
   },
+  heli: {
+    index: 4,
+    label: 'Máy bay trực thăng',
+    maxSpeed: 34,
+    accel: 7,
+    brake: 8,
+    reverseMax: 10,
+    steerRate: 1.5,
+    drag: 0.3,
+    radius: 2.6,
+    length: 9.4,
+    width: 2.6,
+    height: 2.9,
+    maxHp: 320,
+    colors: [0xd8d2c4, 0x2f6f8f, 0x8f2f2f],
+    seats: 4,
+    seatOffsets: [
+      { x: -0.5, z: 0.1 },
+      { x: 0.5, z: 0.1 },
+      { x: -0.55, z: 1.3 },
+      { x: 0.55, z: 1.3 },
+    ],
+  },
+  police_heli: {
+    index: 5,
+    label: 'Trực thăng cảnh sát',
+    maxSpeed: 37,
+    accel: 8,
+    brake: 9,
+    reverseMax: 11,
+    steerRate: 1.65,
+    drag: 0.28,
+    radius: 2.6,
+    length: 9.4,
+    width: 2.6,
+    height: 2.9,
+    maxHp: 380,
+    colors: [0x141923],
+    seats: 4,
+    seatOffsets: [
+      { x: -0.5, z: 0.1 },
+      { x: 0.5, z: 0.1 },
+      { x: -0.55, z: 1.3 },
+      { x: 0.55, z: 1.3 },
+    ],
+  },
 };
 
-export const VEHICLE_ORDER: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
-export const VEHICLE_BY_INDEX: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
+export const VEHICLE_ORDER: VehicleType[] = [
+  'sedan',
+  'sport',
+  'truck',
+  'police',
+  'heli',
+  'police_heli',
+];
+export const VEHICLE_BY_INDEX: VehicleType[] = [
+  'sedan',
+  'sport',
+  'truck',
+  'police',
+  'heli',
+  'police_heli',
+];
+
+export const HELI_PHYSICS = {
+  /** How briskly the vertical speed reaches the requested climb/sink rate. */
+  liftResponse: 4.5,
+  climbMax: 9,
+  sinkMax: 12,
+  /** How fast the nose pitch leans with the requested throttle. */
+  pitchRate: 2.6,
+  /** How fast the airframe rolls into a turn. */
+  rollRate: 3.4,
+  maxPitch: 0.32,
+  maxRoll: 0.42,
+  /** Fly ceiling, comfortably above the tallest tower. */
+  ceiling: 85,
+  /** Rotor spin used by the client visuals and the rotor audio pitch. */
+  rotorIdle: 6,
+  rotorMax: 34,
+  /** Speed above which a lateral building hit detonates the airframe. */
+  crashSpeed: 9,
+} as const;
+
+export const PARACHUTE = {
+  /** Free-fall speed the canopy clamps to. */
+  fallSpeed: 4.5,
+  /** Horizontal glide speed while the canopy is open. */
+  glideSpeed: 11,
+  /** How quickly the glide velocity responds to steering input. */
+  glideAccel: 14,
+  /** Minimum altitude before the canopy may be deployed. */
+  minDeployHeight: 5,
+  /** Minimum downward speed before the canopy may be deployed. */
+  minDeployFallSpeed: 8,
+  /** Fall damage starts above this drop height. */
+  damageHeight: 10,
+  /** Damage per metre above `damageHeight`, before the cap. */
+  damagePerMeter: 7,
+  /** Hard cap so a long fall is not automatically lethal from 100 m. */
+  maxDamage: 90,
+} as const;
 
 /** Engine upgrade steps: index 0 is stock, 1..3 are the LS Customs levels. */
 export const ENGINE_MULTIPLIERS: readonly number[] = [1, 1.1, 1.2, 1.3];
@@ -558,6 +665,7 @@ export const PLAYER_FLAG = {
   dead: 8,
   inVehicle: 16,
   reloading: 32,
+  parachuting: 64,
 } as const;
 
 export const RATE_LIMITS = {

@@ -116,7 +116,9 @@ export class MinimapRenderer {
                     ? '#f5c518'
                     : poi.kind === 'fence'
                       ? '#c084fc'
-                      : '#ff7b00';
+                      : poi.kind === 'helipad'
+                        ? '#f0b429'
+                        : '#ff7b00';
       if (poi.kind === 'safehouse') continue;
       const label =
         poi.kind === 'ammu'
@@ -131,7 +133,9 @@ export class MinimapRenderer {
                   ? 'B'
                   : poi.kind === 'fence'
                     ? 'F'
-                    : 'D';
+                    : poi.kind === 'helipad'
+                      ? 'H'
+                      : 'D';
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);

@@ -205,6 +205,16 @@ export class GameAudio {
   private drillGain: GainNode | null = null;
   private drillSource: AudioBufferSourceNode | null = null;
   private drillFilter: BiquadFilterNode | null = null;
+  private rotorGain: GainNode | null = null;
+  private rotorSource: AudioBufferSourceNode | null = null;
+  private rotorFilter: BiquadFilterNode | null = null;
+  private rotorLfo: OscillatorNode | null = null;
+  private rotorDepth: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private windSource: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private rotorLevel = 0;
+  private windLevel = -1;
   private enabled = true;
   private radioEngine: CarRadioEngine | null = null;
   private radioChannel = 0;
@@ -313,6 +323,52 @@ export class GameAudio {
 
     this.radioEngine = new CarRadioEngine(ctx, master, buffer);
     this.radioEngine.setChannel(this.radioChannel);
+
+    // Rotor chop: low-passed noise gated by a slow LFO so it pulses "chop-chop".
+    const rotorSource = ctx.createBufferSource();
+    rotorSource.buffer = buffer;
+    rotorSource.loop = true;
+    const rotorFilter = ctx.createBiquadFilter();
+    rotorFilter.type = 'lowpass';
+    rotorFilter.frequency.value = 420;
+    rotorFilter.Q.value = 1.4;
+    const rotorGain = ctx.createGain();
+    rotorGain.gain.value = 0;
+    const rotorLfo = ctx.createOscillator();
+    rotorLfo.type = 'triangle';
+    rotorLfo.frequency.value = 9;
+    const rotorDepth = ctx.createGain();
+    rotorDepth.gain.value = 0.5;
+    rotorSource.connect(rotorFilter);
+    rotorFilter.connect(rotorGain);
+    rotorGain.connect(rotorDepth);
+    rotorDepth.connect(master);
+    rotorLfo.connect(rotorDepth.gain);
+    rotorSource.start();
+    rotorLfo.start();
+    this.rotorSource = rotorSource;
+    this.rotorFilter = rotorFilter;
+    this.rotorGain = rotorGain;
+    this.rotorLfo = rotorLfo;
+    this.rotorDepth = rotorDepth;
+
+    // Wind rush while free-falling or gliding under a canopy.
+    const windSource = ctx.createBufferSource();
+    windSource.buffer = buffer;
+    windSource.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 900;
+    windFilter.Q.value = 0.8;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    windSource.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(master);
+    windSource.start();
+    this.windSource = windSource;
+    this.windFilter = windFilter;
+    this.windGain = windGain;
 
     void ctx.resume();
   }
@@ -534,6 +590,34 @@ export class GameAudio {
     this.tone(520, 820, 0.07, 0.12, 'triangle');
   }
 
+  /**
+   * Rotor chop of the nearest airframe. `volume` is `0..1`, `0` silences it;
+   * the LFO and the filter open up with a spooled engine.
+   */
+  helicopter(volume: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.rotorGain || !this.rotorFilter || !this.rotorLfo) return;
+    const level = this.enabled ? Math.min(1, Math.max(0, volume)) : 0;
+    if (Math.abs(level - this.rotorLevel) < 0.01) return;
+    this.rotorLevel = level;
+    const now = ctx.currentTime;
+    this.rotorGain.gain.setTargetAtTime(level * 0.22, now, 0.15);
+    this.rotorFilter.frequency.setTargetAtTime(260 + level * 900, now, 0.2);
+    this.rotorLfo.frequency.setTargetAtTime(7 + level * 12, now, 0.2);
+  }
+
+  /** Free-fall / canopy wind. `intensity` is `0..1`; `0` fades it out. */
+  wind(intensity: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.windGain || !this.windFilter) return;
+    const level = this.enabled ? Math.min(1, Math.max(0, intensity)) : 0;
+    if (Math.abs(level - this.windLevel) < 0.01) return;
+    this.windLevel = level;
+    const now = ctx.currentTime;
+    this.windGain.gain.setTargetAtTime(level * 0.16, now, 0.2);
+    this.windFilter.frequency.setTargetAtTime(720 + level * 1400, now, 0.25);
+  }
+
   thunder(): void {
     if (!this.ctx || !this.master) return;
     this.noiseBurst(2.2, 120, 0.6, 0.55, 'lowpass');
@@ -554,12 +638,23 @@ export class GameAudio {
     this.radioEngine = null;
     this.engineOsc?.stop();
     this.sirenOsc?.stop();
-    for (const source of [this.rainSource, this.turboSource, this.drillSource]) {
+    for (const source of [
+      this.rainSource,
+      this.turboSource,
+      this.drillSource,
+      this.rotorSource,
+      this.windSource,
+    ]) {
       try {
         source?.stop();
       } catch {
         /* already stopped */
       }
+    }
+    try {
+      this.rotorLfo?.stop();
+    } catch {
+      /* already stopped */
     }
     void this.ctx?.close();
     this.ctx = null;
@@ -579,5 +674,15 @@ export class GameAudio {
     this.drillGain = null;
     this.drillSource = null;
     this.drillFilter = null;
+    this.rotorGain = null;
+    this.rotorSource = null;
+    this.rotorFilter = null;
+    this.rotorLfo = null;
+    this.rotorDepth = null;
+    this.rotorLevel = 0;
+    this.windGain = null;
+    this.windSource = null;
+    this.windFilter = null;
+    this.windLevel = -1;
   }
 }

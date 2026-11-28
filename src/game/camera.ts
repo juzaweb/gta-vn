@@ -6,6 +6,9 @@ const MIN_PITCH = -0.6;
 const MAX_PITCH = 1.02;
 const BASE_FOV = 64;
 const NITRO_FOV_KICK = 7;
+const ALTITUDE_FOV_KICK = 10;
+const FLIGHT_DISTANCE = 13.5;
+const PARACHUTE_DISTANCE = 7.4;
 
 export class ThirdPersonCamera {
   yaw = 0;
@@ -30,7 +33,12 @@ export class ThirdPersonCamera {
     colliders: readonly Aabb[],
     inVehicle: boolean,
     boostFov = false,
+    /** Altitude in metres of the pilot or jumper, `0` on the road. */
+    altitude = 0,
+    /** True while gliding under a canopy. */
+    parachuting = false,
   ): void {
+    const flying = inVehicle && altitude > 0.5;
     const targetY = position.y + (inVehicle ? 1.05 : 1.35);
     if (!this.initialized) {
       this.target.set(position.x, targetY, position.z);
@@ -42,7 +50,13 @@ export class ThirdPersonCamera {
       this.target.y += (targetY - this.target.y) * (1 - Math.exp(-10 * dt));
     }
 
-    const desiredDistance = inVehicle ? 8.4 : 5.4;
+    const desiredDistance = flying
+      ? FLIGHT_DISTANCE
+      : parachuting
+        ? PARACHUTE_DISTANCE
+        : inVehicle
+          ? 8.4
+          : 5.4;
     const cosPitch = Math.cos(this.pitch);
     const dirX = -Math.sin(this.yaw) * cosPitch;
     const dirY = Math.sin(this.pitch);
@@ -65,7 +79,7 @@ export class ThirdPersonCamera {
     this.distance += (allowed - this.distance) * (1 - Math.exp(-20 * dt));
     if (this.distance > allowed) this.distance = allowed;
 
-    const shoulder = 0.6;
+    const shoulder = flying ? 0.2 : 0.6;
     const offsetX = Math.cos(this.yaw) * shoulder;
     const offsetZ = -Math.sin(this.yaw) * shoulder;
     const eyeY = Math.max(0.4, this.target.y - dirY * this.distance + 0.25);
@@ -80,9 +94,12 @@ export class ThirdPersonCamera {
       this.target.z + offsetZ + dirZ * 12,
     );
 
+    // The higher the camera climbs, the wider the lens: the city reads better
+    // from a cockpit and a long fall is easier to judge.
+    const altitudeKick = flying ? Math.min(1, altitude / 60) * ALTITUDE_FOV_KICK : 0;
     const fovTarget = boostFov ? 1 : 0;
     this.fovBlend += (fovTarget - this.fovBlend) * (1 - Math.exp(-7 * dt));
-    const fov = BASE_FOV + NITRO_FOV_KICK * this.fovBlend;
+    const fov = BASE_FOV + NITRO_FOV_KICK * this.fovBlend + altitudeKick;
     if (Math.abs(camera.fov - fov) > 0.01) {
       camera.fov = fov;
       camera.updateProjectionMatrix();

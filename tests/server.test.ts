@@ -476,7 +476,9 @@ describe('game room', () => {
 
     shooter.move.yaw = 0;
     victim.move.x = shooter.move.x;
-    victim.move.z = shooter.move.z - 4;
+    // Close enough that even the worst-case vertical spread still lands on the
+    // 1.8 m tall target, so this test never depends on random pellet spread.
+    victim.move.z = shooter.move.z - 2;
     victim.move.yaw = 0;
 
     const shotsBefore = room.events.filter((event) => event.k === 'shot').length;
@@ -910,6 +912,202 @@ describe('game room', () => {
     expect(room.freemodeEvents.phase).toBe('idle');
     expect(racer.money).toBe(before + 350);
     expect(room.events.some((e) => e.k === 'event_msg')).toBe(true);
+    store.close();
+  });
+});
+
+describe('helicopter and parachute', () => {
+  function heliInput(seq: number, overrides: Record<string, unknown> = {}) {
+    return inputFor(seq, { throttle: 0, steer: 0, lift: 0, ...overrides });
+  }
+
+  it('spawns a helicopter on every helipad', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const pads = room.city.helipads;
+    expect(pads.length).toBeGreaterThanOrEqual(2);
+    for (const pad of pads) {
+      const heli = [...room.vehicles.values()].find(
+        (v) =>
+          v.type === 'heli' && Math.hypot(v.car.x - pad.x, v.car.z - pad.z) < 0.01,
+      );
+      expect(heli).toBeDefined();
+      expect(heli!.heli).not.toBeNull();
+      expect(heli!.heli!.y).toBe(0);
+      expect(heli!.helipadSpot).toBeDefined();
+    }
+    store.close();
+  });
+
+  it('lifts off, banks and reports altitude through the snapshot', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 40_000;
+    const room = new GameRoom(store, () => clock);
+    const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Pilot');
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+
+    pilot.move.x = heli.car.x;
+    pilot.move.z = heli.car.z;
+    room.handleVehicle(pilot, 'enter');
+    expect(pilot.seat).toBe(0);
+    expect(heli.driverId).toBe(pilot.id);
+
+    for (let seq = 1; seq <= 40; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq, { lift: 1 }));
+    }
+    expect(heli.heli!.y).toBeGreaterThan(3);
+    expect(pilot.move.y).toBeCloseTo(heli.heli!.y, 4);
+
+    const snap = room.snapshotFor(pilot);
+    expect(snap.self.altitude).toBeGreaterThan(3);
+    const row = snap.v.find((entry) => entry[0] === heli.id)!;
+    expect(row[3]).toBeCloseTo(heli.heli!.y, 1);
+
+    // Forward throttle leans the nose and rolls into a turn.
+    for (let seq = 41; seq <= 80; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq, { lift: 0.3, throttle: 1, steer: 1 }));
+    }
+    expect(heli.heli!.pitch).toBeLessThan(0);
+    expect(heli.heli!.roll).toBeGreaterThan(0);
+    const attitude = room.snapshotFor(pilot).v.find((entry) => entry[0] === heli.id)!;
+    expect(attitude[13]).toBeLessThan(0);
+    expect(attitude[14]).toBeGreaterThan(0);
+
+    store.close();
+  });
+
+  it('lets the pilot bail out, open a canopy and land unhurt', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 50_000;
+    const room = new GameRoom(store, () => clock);
+    const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Jumper');
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+
+    pilot.move.x = heli.car.x;
+    pilot.move.z = heli.car.z;
+    room.handleVehicle(pilot, 'enter');
+    heli.heli!.y = 55;
+    for (let seq = 1; seq <= 5; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq, { lift: 1 }));
+    }
+
+    room.handleVehicle(pilot, 'exit');
+    expect(pilot.vehicleId).toBeNull();
+    expect(pilot.move.y).toBeGreaterThan(20);
+    expect(pilot.move.onGround).toBe(false);
+
+    // Free-fall for a moment, then deploy the canopy.
+    for (let seq = 6; seq <= 20; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq));
+    }
+    expect(pilot.move.vy).toBeLessThan(0);
+    room.handleInput(pilot, heliInput(21, { jump: true }));
+    expect(pilot.move.parachuting).toBe(true);
+    expect(room.snapshotFor(pilot).self.parachuting).toBe(true);
+
+    const hpBefore = pilot.hp;
+    for (let seq = 22; seq <= 400 && !pilot.move.onGround; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq));
+    }
+    expect(pilot.move.y).toBe(0);
+    expect(pilot.move.onGround).toBe(true);
+    expect(pilot.move.parachuting).toBe(false);
+    expect(pilot.hp).toBe(hpBefore);
+    expect(pilot.dead).toBe(false);
+    store.close();
+  });
+
+  it('hurts a player who hits the road without a canopy', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 60_000;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Faller');
+    player.move.y = 26;
+    player.move.onGround = false;
+    player.move.fallPeakY = 26;
+
+    for (let seq = 1; seq <= 200 && !player.move.onGround; seq++) {
+      clock += 1 / 20;
+      room.handleInput(player, heliInput(seq));
+    }
+    expect(player.move.y).toBe(0);
+    expect(player.hp).toBeLessThan(PLAYER.maxHealth);
+    expect(room.events.some((e) => e.k === 'hit' && e.target === player.id)).toBe(true);
+    store.close();
+  });
+
+  it('crashes and respawns an abandoned helicopter left in the air', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 70_000;
+    const room = new GameRoom(store, () => clock);
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+    heli.heli!.y = 40;
+
+    // Nobody is flying: the empty airframe sinks and detonates on impact.
+    for (let i = 0; i < 600 && !heli.wrecked; i++) {
+      clock += 1 / 20;
+      room.tick();
+    }
+    expect(heli.wrecked).toBe(true);
+    expect(room.events.some((e) => e.k === 'explode' && e.id === heli.id)).toBe(true);
+
+    // The wreck despawns and a fresh airframe returns to the same helipad.
+    clock += 20;
+    room.tick();
+    const replacement = [...room.vehicles.values()].find(
+      (v) =>
+        v.type === 'heli' &&
+        !v.wrecked &&
+        v.helipadSpot !== undefined &&
+        Math.abs(v.car.x - heli.helipadSpot!.x) < 0.01 &&
+        Math.abs(v.car.z - heli.helipadSpot!.z) < 0.01,
+    );
+    expect(replacement).toBeDefined();
+    store.close();
+  });
+
+  it('lands a piloted helicopter without destroying it', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 80_000;
+    const room = new GameRoom(store, () => clock);
+    const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Landing');
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+
+    pilot.move.x = heli.car.x;
+    pilot.move.z = heli.car.z;
+    room.handleVehicle(pilot, 'enter');
+    for (let seq = 1; seq <= 60; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq, { lift: 1 }));
+    }
+    expect(heli.heli!.y).toBeGreaterThan(5);
+
+    for (let seq = 61; seq <= 400 && heli.heli!.y > 0; seq++) {
+      clock += 1 / 20;
+      room.handleInput(pilot, heliInput(seq, { lift: -1 }));
+    }
+    expect(heli.heli!.y).toBe(0);
+    expect(heli.wrecked).toBe(false);
+    expect(pilot.dead).toBe(false);
+    expect(pilot.move.y).toBe(0);
+    store.close();
+  });
+
+  it('refuses to board an airframe hovering off the ground', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Boarder');
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+    heli.heli!.y = 20;
+    pilot.move.x = heli.car.x;
+    pilot.move.z = heli.car.z;
+    room.handleVehicle(pilot, 'enter');
+    expect(pilot.vehicleId).toBeNull();
     store.close();
   });
 });

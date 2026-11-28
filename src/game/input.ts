@@ -165,6 +165,15 @@ export class InputManager {
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
+  /** Shift/Space climbs a helicopter, Ctrl/C descends it. */
+  heliLift(): number {
+    const up =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Space');
+    const down =
+      this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC');
+    return (up ? 1 : 0) - (down ? 1 : 0);
+  }
+
   takeLook(): { dx: number; dy: number } {
     const dx = this.mouseDx;
     const dy = this.mouseDy;

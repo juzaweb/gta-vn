@@ -34,19 +34,19 @@ Mở rộng chiều không gian thứ 3 (bầu trời) cho GTA-VN với phương
    - `src/ui/hud.ts`: hiển thị đồng hồ độ cao (`ALT: 42m`) khi đang lái trực thăng hoặc đang nhảy dù, kèm gợi ý `[Space] Bung dù` khi rơi tự do.
 
 ## Task list
-- [ ] **P1 — Shared Helicopter Physics, Parachute & Protocol**:
+- [x] **P1 — Shared Helicopter Physics, Parachute & Protocol**:
   - Cập nhật `shared/config.ts`: thêm `heli` (và tùy chọn `police_heli`) vào `VehicleType` / `VEHICLES`, thêm thông số `HELI_PHYSICS` và `PARACHUTE`.
   - Tạo `shared/sim/helicopter.ts`: hàm `stepHelicopter(...)` xử lý lực nâng, di chuyển 3D `(x, y, z)`, kiểm tra va chạm 3D theo `box.maxY` của các tòa nhà trong `shared/city.ts`.
   - Cập nhật `shared/sim/player.ts`: hỗ trợ trạng thái `parachuting`, tốc độ rơi/lượn dù và tính fall damage khi tiếp đất không mở dù.
   - Cập nhật `shared/protocol.ts`: thêm `y` (cao độ) cho `VehicleRow` hoặc đồng bộ `y` trong `VehicleRow`, thêm cờ `parachuting` và input nâng/hạ độ cao (`lift: number` hoặc tái sử dụng `jump`/`sprint`).
-- [ ] **P2 — Server Helicopter Spawns, 3D Collision & Parachute**:
+- [x] **P2 — Server Helicopter Spawns, 3D Collision & Parachute**:
   - Cập nhật `shared/city.ts` & `server/room.ts`: thêm `2–3` bãi đáp `helipad` và spawn trực thăng; mô phỏng bay 3D ở tick 20 Hz; xử lý trực thăng rơi nổ nếu bỏ lái trên cao; đồng bộ trạng thái `parachuting` và fall damage.
-- [ ] **P3 — Client 3D Helicopter, Rotor Animation, Parachute & Audio**:
+- [x] **P3 — Client 3D Helicopter, Rotor Animation, Parachute & Audio**:
   - `src/render/car.ts` & `src/render/city.ts`: dựng mesh trực thăng (cánh quạt quay mượt theo tốc độ) và vẽ bãi đáp chữ `H`.
   - `src/render/humanoid.ts`: dựng mesh vòm dù khi nhân vật `parachuting`.
   - `src/game/camera.ts`, `src/game/input.ts` & `src/game/game.ts`: điều chỉnh góc camera lùi xa hơn khi bay trực thăng, dự đoán bay & lượn dù mượt mà.
   - `src/ui/hud.ts` & `src/game/audio.ts`: hiển thị độ cao `ALT`, nhắc phím bung dù, và âm thanh cánh quạt/gió.
-- [ ] **P4 — Testing & Verification**:
+- [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/sim.test.ts`: kiểm tra `stepHelicopter` cất cánh/hạ cánh, va chạm tòa nhà theo độ cao `y`, và `stepPlayer` ở trạng thái `parachuting`.
   - Integration test trong `tests/server.test.ts`: lên trực thăng bay lên cao, nhảy ra bung dù và tiếp đất an toàn.
   - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.

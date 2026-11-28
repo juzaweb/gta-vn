@@ -148,4 +148,29 @@ describe('city generator', () => {
       }
     }
   });
+
+  it('paints helipads on open ground clear of buildings', () => {
+    for (const seed of [1337, 4242, 99]) {
+      const layout = generateCity(seed);
+      expect(layout.helipads.length).toBeGreaterThanOrEqual(2);
+      expect(layout.helipads.length).toBeLessThanOrEqual(3);
+      const pads = layout.pois.filter((poi) => poi.kind === 'helipad');
+      expect(pads).toHaveLength(layout.helipads.length);
+      for (const pad of layout.helipads) {
+        expect(isPositionFree(layout, pad.x, pad.z, pad.radius + 1)).toBe(true);
+        expect(pad.radius).toBeGreaterThan(4);
+        expect(pad.type).toBe('heli');
+        expect(pads.some((poi) => poi.x === pad.x && poi.z === pad.z)).toBe(true);
+      }
+      for (let i = 0; i < layout.helipads.length; i++) {
+        for (let j = i + 1; j < layout.helipads.length; j++) {
+          const gap = Math.hypot(
+            layout.helipads[i].x - layout.helipads[j].x,
+            layout.helipads[i].z - layout.helipads[j].z,
+          );
+          expect(gap).toBeGreaterThan(20);
+        }
+      }
+    }
+  });
 });

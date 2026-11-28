@@ -26,6 +26,8 @@ export interface InputMessage {
   lights: boolean;
   /** Nitro requested by the driver while sitting in a car with a kit installed. */
   boost?: boolean;
+  /** `-1..1` collective for a helicopter: positive climbs, negative sinks. */
+  lift?: number;
 }
 
 export interface JoinMessage {
@@ -135,8 +137,10 @@ export type PlayerRow = [
   number,
   number,
 ];
-/** `[id, type, x, y, z, yaw, speed, driverId, hpPct, colorSeed, lights, tuningFlags, neon]` */
+/** `[id, type, x, y, z, yaw, speed, driverId, hpPct, colorSeed, lights, tuningFlags, neon, pitch, roll]` */
 export type VehicleRow = [
+  number,
+  number,
   number,
   number,
   number,
@@ -234,6 +238,10 @@ export interface SelfSnapshot {
   nitro: number;
   /** `flags` of the driven car (see `tuningFlags`), `0` while on foot. */
   tuning: number;
+  /** Altitude of the driven airframe in metres, `0` for cars and on foot. */
+  altitude: number;
+  /** True while the canopy is open and the fall speed is clamped. */
+  parachuting: boolean;
   mission?: MissionSnapshot;
   gang?: GangBadge;
   /** Active bank heist state, only sent to participants. */
@@ -470,7 +478,8 @@ export function parseClientMessage(raw: string): ParseResult {
         !isBool(msg.handbrake) ||
         !isInt(msg.weapon) ||
         !isBool(msg.lights) ||
-        (msg.boost !== undefined && !isBool(msg.boost))
+        (msg.boost !== undefined && !isBool(msg.boost)) ||
+        (msg.lift !== undefined && !inRange(msg.lift, -1, 1))
       ) {
         return { ok: false, error: 'invalid-input' };
       }
@@ -492,6 +501,7 @@ export function parseClientMessage(raw: string): ParseResult {
           weapon: msg.weapon >= 0 && msg.weapon < WEAPON_ORDER.length ? msg.weapon : 0,
           lights: msg.lights,
           boost: msg.boost === true,
+          lift: msg.lift === undefined ? 0 : msg.lift,
         },
       };
     }

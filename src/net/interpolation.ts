@@ -49,8 +49,11 @@ export interface PlayerPose {
 
 export interface VehiclePose {
   x: number;
+  y: number;
   z: number;
   yaw: number;
+  pitch: number;
+  roll: number;
   type: number;
   speed: number;
   driverId: number;
@@ -86,6 +89,7 @@ function playerPose(row: PlayerRow): PlayerPose {
 function vehiclePose(row: VehicleRow): VehiclePose {
   return {
     x: row[2],
+    y: row[3],
     z: row[4],
     yaw: row[5],
     type: row[1],
@@ -96,6 +100,8 @@ function vehiclePose(row: VehicleRow): VehiclePose {
     lights: row[10] ?? 0,
     tuning: row[11] ?? 0,
     neon: row[12] ?? 0,
+    pitch: row[13] ?? 0,
+    roll: row[14] ?? 0,
   };
 }
 
@@ -251,8 +257,11 @@ export class SnapshotTimeline {
     const poseB = vehiclePose(b);
     return {
       x: lerp(a[2], poseB.x, t),
+      y: lerp(a[3], poseB.y, t),
       z: lerp(a[4], poseB.z, t),
       yaw: angleLerp(a[5], poseB.yaw, t),
+      pitch: lerp(a[13] ?? 0, poseB.pitch, t),
+      roll: lerp(a[14] ?? 0, poseB.roll, t),
       type: poseB.type,
       speed: poseB.speed,
       driverId: poseB.driverId,
