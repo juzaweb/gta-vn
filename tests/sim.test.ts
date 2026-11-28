@@ -182,6 +182,29 @@ describe('combat', () => {
     expect(result.kind).toBe('none');
   });
 
+  it('lets a drive-by shot ignore the vehicle the shooter is sitting in', () => {
+    const ownCar = {
+      id: 7,
+      x: 0,
+      z: 0,
+      yaw: 0,
+      width: 1.9,
+      height: 1.35,
+      length: 4.4,
+      alive: true,
+    };
+    const target = { id: 1, x: 0, y: 0, z: -8, alive: true };
+    const origin = { x: 0, y: 1.25, z: 0 };
+
+    const blocked = castShot(origin, { x: 0, y: 0, z: -1 }, 60, [target], [], -1, [ownCar]);
+    expect(blocked.kind).toBe('vehicle');
+    expect(blocked.targetId).toBe(7);
+
+    const through = castShot(origin, { x: 0, y: 0, z: -1 }, 60, [target], [], -1, [ownCar], 7);
+    expect(through.kind).toBe('player');
+    expect(through.targetId).toBe(1);
+  });
+
   it('spreads shots deterministically for a fixed rng', () => {
     const base = { x: 0, y: 0, z: -1 };
     const spread = applySpread(base, 0.05, () => 0.5);

@@ -1,5 +1,6 @@
 import {
   CHAT_MIN_INTERVAL_MS,
+  DRIVEBY_WEAPONS,
   INPUT_STEP,
   INTEREST_RADIUS,
   INTEREST_RADIUS_SQ,
@@ -90,6 +91,8 @@ export interface ServerPlayer {
   kills: number;
   deaths: number;
   vehicleId: number | null;
+  /** -1 on foot, 0 = driver, >= 1 = passenger seat index. */
+  seat: number;
   lastSeq: number;
   sprinting: boolean;
   budget: number;
@@ -113,6 +116,8 @@ export interface ServerVehicle {
   type: VehicleType;
   car: CarState;
   driverId: number | null;
+  /** Occupant ids for passenger seats 1..seats-1, index 0 maps to seat 1. */
+  passengers: number[];
   hp: number;
   maxHp: number;
   colorSeed?: number;
@@ -180,6 +185,7 @@ export class GameRoom {
         type: spot.type,
         car: createCarState(spot.x, spot.z, spot.yaw),
         driverId: null,
+        passengers: [],
         hp: maxHp,
         maxHp,
         wrecked: false,
@@ -241,6 +247,7 @@ export class GameRoom {
       kills: 0,
       deaths: 0,
       vehicleId: null,
+      seat: -1,
       lastSeq: 0,
       sprinting: false,
       budget: 1,
@@ -284,6 +291,52 @@ export class GameRoom {
     for (const player of this.players.values()) {
       this.profiles.save(this.profileOf(player));
     }
+  }
+
+  private seatPosition(vehicle: ServerVehicle, seat: number): { x: number; z: number } {
+    const offsets = VEHICLES[vehicle.type].seatOffsets;
+    const offset = offsets[seat] ?? offsets[0];
+    const cos = Math.cos(vehicle.car.yaw);
+    const sin = Math.sin(vehicle.car.yaw);
+    return {
+      x: vehicle.car.x + offset.x * cos + offset.z * sin,
+      z: vehicle.car.z - offset.x * sin + offset.z * cos,
+    };
+  }
+
+  private freeSeat(vehicle: ServerVehicle): number {
+    const spec = VEHICLES[vehicle.type];
+    for (let seat = 0; seat < spec.seats; seat++) {
+      const occupant = seat === 0 ? vehicle.driverId : (vehicle.passengers[seat - 1] ?? 0);
+      if (!occupant) return seat;
+    }
+    return -1;
+  }
+
+  private placeInSeat(player: ServerPlayer, vehicle: ServerVehicle, seat: number): void {
+    player.vehicleId = vehicle.id;
+    player.seat = seat;
+    const position = this.seatPosition(vehicle, seat);
+    player.move.x = position.x;
+    player.move.z = position.z;
+    player.move.y = 0;
+    player.move.yaw = vehicle.car.yaw;
+    player.move.vx = 0;
+    player.move.vz = 0;
+    player.move.onGround = true;
+  }
+
+  private clearSeat(player: ServerPlayer, vehicle: ServerVehicle): void {
+    if (player.seat === 0) {
+      if (vehicle.driverId === player.id) {
+        vehicle.driverId = null;
+        vehicle.car.speed = 0;
+      }
+    } else if (player.seat > 0) {
+      const index = player.seat - 1;
+      if (vehicle.passengers[index] === player.id) vehicle.passengers[index] = 0;
+    }
+    player.seat = -1;
   }
 
   handleInput(
@@ -356,6 +409,13 @@ export class GameRoom {
       return;
     }
 
+    if (car) {
+      // Passengers never drive: only camera aim and seat position are synced.
+      player.move.pitch = msg.pitch;
+      this.placeInSeat(player, car, player.seat);
+      return;
+    }
+
     stepPlayer(
       player.move,
       {
@@ -372,7 +432,9 @@ export class GameRoom {
   }
 
   handleShoot(player: ServerPlayer, yaw: number, pitch: number): void {
-    if (player.dead || player.vehicleId !== null) return;
+    if (player.dead) return;
+    const inVehicle = player.vehicleId !== null;
+    if (inVehicle && !DRIVEBY_WEAPONS.includes(player.loadout.current)) return;
     const now = this.now();
     const loadout = player.loadout;
     if (isReloading(loadout, now)) return;
@@ -381,11 +443,22 @@ export class GameRoom {
       return;
     }
     const spec = currentSpec(loadout);
-    const origin = {
-      x: player.move.x,
-      y: player.move.y + PLAYER.eyeHeight,
-      z: player.move.z,
-    };
+    let origin: { x: number; y: number; z: number };
+    if (inVehicle) {
+      // Shoot out of the window: driver leans left, passengers lean right.
+      const side = player.seat === 0 ? -1 : 1;
+      origin = {
+        x: player.move.x + rightX(player.move.yaw) * 0.55 * side,
+        y: 1.25,
+        z: player.move.z + rightZ(player.move.yaw) * 0.55 * side,
+      };
+    } else {
+      origin = {
+        x: player.move.x,
+        y: player.move.y + PLAYER.eyeHeight,
+        z: player.move.z,
+      };
+    }
     const targets = [];
     let nearOtherPlayer = false;
     const nearSq = POLICE.nearShotRadius * POLICE.nearShotRadius;
@@ -578,17 +651,29 @@ export class GameRoom {
   private enterVehicle(player: ServerPlayer): void {
     if (player.dead || player.vehicleId !== null) return;
     let best: ServerVehicle | null = null;
+    let bestSeat = -1;
     let bestDist = Infinity;
     for (const vehicle of this.vehicles.values()) {
       if (vehicle.wrecked) continue;
-      if (vehicle.driverId !== null && !vehicle.npcTraffic) continue;
+      let seat: number;
+      if (vehicle.npcTraffic) {
+        // NPC traffic may only be carjacked from the driver seat.
+        seat = 0;
+      } else if (vehicle.driverId !== null && vehicle.driverId < 0) {
+        // Cop and scripted vehicles are not rideable by players.
+        continue;
+      } else {
+        seat = this.freeSeat(vehicle);
+        if (seat < 0) continue;
+      }
       const d = dist2XZ(player.move.x, player.move.z, vehicle.car.x, vehicle.car.z);
       if (d < bestDist) {
         bestDist = d;
         best = vehicle;
+        bestSeat = seat;
       }
     }
-    if (!best) return;
+    if (!best || bestSeat < 0) return;
     const maxDist = PLAYER.enterVehicleDistance + 1.5;
     if (bestDist > maxDist * maxDist) return;
 
@@ -610,14 +695,13 @@ export class GameRoom {
       }
     }
 
-    best.driverId = player.id;
-    best.car.speed = 0;
-    player.vehicleId = best.id;
-    player.move.x = best.car.x;
-    player.move.z = best.car.z;
-    player.move.y = 0;
-    player.move.vx = 0;
-    player.move.vz = 0;
+    if (bestSeat === 0) {
+      best.driverId = player.id;
+      best.car.speed = 0;
+    } else {
+      best.passengers[bestSeat - 1] = player.id;
+    }
+    this.placeInSeat(player, best, bestSeat);
     this.events.push({ k: 'enter', id: player.id, v: best.id });
   }
 
@@ -625,9 +709,11 @@ export class GameRoom {
     if (player.vehicleId === null) return;
     const vehicle = this.vehicles.get(player.vehicleId);
     player.vehicleId = null;
-    if (!vehicle) return;
-    vehicle.driverId = null;
-    vehicle.car.speed = 0;
+    if (!vehicle) {
+      player.seat = -1;
+      return;
+    }
+    this.clearSeat(player, vehicle);
 
     const offsets = [
       { dx: rightX(vehicle.car.yaw) * 2.9, dz: rightZ(vehicle.car.yaw) * 2.9 },
@@ -896,8 +982,11 @@ export class GameRoom {
         const car = this.vehicles.get(player.vehicleId);
         if (!car) {
           player.vehicleId = null;
+          player.seat = -1;
           player.sprayStopTime = 0;
           player.boosting = false;
+        } else if (player.seat > 0) {
+          this.placeInSeat(player, car, player.seat);
         } else if (
           !car.wrecked &&
           Math.abs(car.car.speed) < PAY_N_SPRAY.stopSpeed &&
@@ -1001,6 +1090,7 @@ export class GameRoom {
           type: spot.type,
           car: createCarState(spot.x, spot.z, spot.yaw),
           driverId: null,
+          passengers: [],
           hp: maxHp,
           maxHp,
           wrecked: false,
@@ -1109,6 +1199,16 @@ export class GameRoom {
       vehicle.driverId = null;
     }
 
+    for (const passengerId of vehicle.passengers) {
+      if (!passengerId) continue;
+      const passenger = this.players.get(passengerId);
+      if (passenger) {
+        passenger.vehicleId = null;
+        passenger.seat = -1;
+      }
+    }
+    vehicle.passengers.length = 0;
+
     this.events.push({ k: 'explode', id: vehicle.id, x: r2(ex), y: 0.5, z: r2(ez) });
     this.civilians.alertExplosion(ex, ez, now);
     this.freemodeEvents.onVehicleExploded(vehicle.id, attacker, this);
@@ -1173,6 +1273,7 @@ export class GameRoom {
     player.respawnAt = 0;
     player.loadout = createLoadout(player.loadout.unlocked);
     player.move = createPlayerState(spawn.x, spawn.z, player.move.yaw);
+    player.seat = -1;
     player.budget = 1;
     player.budgetAt = this.now();
     this.events.push({ k: 'respawn', id: player.id, x: spawn.x, y: 0, z: spawn.z });
@@ -1290,6 +1391,7 @@ export class GameRoom {
       dead: player.dead,
       respawnIn: player.dead ? Math.max(0, r2(player.respawnAt - now)) : 0,
       inVehicle: player.vehicleId ?? 0,
+      seat: player.seat,
       kills: player.kills,
       deaths: player.deaths,
       wanted: player.wanted,
@@ -1346,13 +1448,14 @@ export class GameRoom {
   }
 
   private releaseVehicle(player: ServerPlayer): void {
-    if (player.vehicleId === null) return;
-    const vehicle = this.vehicles.get(player.vehicleId);
-    if (vehicle) {
-      vehicle.driverId = null;
-      vehicle.car.speed = 0;
+    if (player.vehicleId === null) {
+      player.seat = -1;
+      return;
     }
+    const vehicle = this.vehicles.get(player.vehicleId);
+    if (vehicle) this.clearSeat(player, vehicle);
     player.vehicleId = null;
+    player.seat = -1;
   }
 
   private nextSpawn(): { x: number; z: number } {

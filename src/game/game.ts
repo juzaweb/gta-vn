@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { findNearestPoi, getCity } from '../../shared/city';
 import type { PoiPoint } from '../../shared/city';
 import {
+  DRIVEBY_WEAPONS,
   INPUT_STEP,
   PAY_N_SPRAY,
   PLAYER,
@@ -52,7 +53,7 @@ import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
 import { ShopUI } from '../ui/shop';
 import { TuneUI } from '../ui/tune';
-import { GameAudio } from './audio';
+import { GameAudio, RADIO_CHANNELS } from './audio';
 import { ThirdPersonCamera } from './camera';
 import { InputManager } from './input';
 
@@ -66,6 +67,8 @@ interface VehicleEntry {
   lastSeen: number;
   fxTimer: number;
 }
+
+const RADIO_STORAGE_KEY = 'gta-vn.radio';
 
 export class Game {
   private readonly sceneBundle: SceneBundle;
@@ -111,6 +114,8 @@ export class Game {
   private weather: WeatherKind = TIME_CYCLE.startWeather;
   private lastWeather: WeatherKind = TIME_CYCLE.startWeather;
   private headlightOverride: boolean | null = null;
+  private radioChannel = 0;
+  private wasInVehicle = false;
   private thunderTimer = 0;
   private nitroFxTimer = 0;
   private frames = 0;
@@ -152,6 +157,11 @@ export class Game {
       },
     });
     this.hud.setStatus('Đang kết nối', 'warn');
+    const storedRadio = Number(localStorage.getItem(RADIO_STORAGE_KEY));
+    if (Number.isInteger(storedRadio) && storedRadio >= 0 && storedRadio < RADIO_CHANNELS.length) {
+      this.radioChannel = storedRadio;
+    }
+    this.audio.setRadioChannel(this.radioChannel);
   }
 
   handleWelcome(welcome: WelcomeMessage): void {
@@ -181,6 +191,7 @@ export class Game {
     this.accumulator = 0;
     this.nextShotAt = 0;
     this.wasDead = false;
+    this.wasInVehicle = false;
     this.worldTime = welcome.worldTime;
     this.weather = welcome.weather;
     this.lastWeather = welcome.weather;
@@ -319,6 +330,13 @@ export class Game {
     }
 
     const inVehicle = (self?.inVehicle ?? 0) !== 0;
+    if (inVehicle && !this.wasInVehicle) {
+      this.hud.showRadio(RADIO_CHANNELS[this.radioChannel].name, this.radioChannel);
+    }
+    this.wasInVehicle = inVehicle;
+    const radioActive =
+      inVehicle && !(self?.dead ?? false) && !this.chat.isOpen() && !this.shop.isOpen();
+    this.audio.radio(radioActive);
 
     const target = this.predictor.state;
     const smoothing = inVehicle ? 16 : 20;
@@ -428,7 +446,7 @@ export class Game {
     this.syncPolice(dt, nowMs);
     this.syncCivilians(dt, nowMs);
     this.syncVehicles(dt, nowMs);
-    if ((self?.inVehicle ?? 0) === 0) this.sceneBundle.setHeadlights(null);
+    if ((self?.inVehicle ?? 0) === 0 || (self?.seat ?? 0) > 0) this.sceneBundle.setHeadlights(null);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
     const carMaxSpeed = VEHICLES[this.predictor.carType].maxSpeed;
@@ -452,12 +470,18 @@ export class Game {
       (this.input.isKeyDown('KeyD') ? 1 : 0) - (this.input.isKeyDown('KeyA') ? 1 : 0);
     const sprint = this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight');
     const inVehicle = self.inVehicle !== 0;
+    const driving = self.seat === 0;
     const jump = this.input.consumeJump();
     const boostDown = this.input.isBoostDown();
 
     const requestedWeapon = this.input.takeWeapon();
+    const weaponAllowed =
+      !inVehicle ||
+      (requestedWeapon !== null && DRIVEBY_WEAPONS.includes(WEAPON_BY_INDEX[requestedWeapon]));
     const nextWeapon =
-      requestedWeapon !== null && (self.weaponsMask & (1 << requestedWeapon)) !== 0
+      requestedWeapon !== null &&
+      weaponAllowed &&
+      (self.weaponsMask & (1 << requestedWeapon)) !== 0
         ? requestedWeapon
         : self.weapon;
 
@@ -471,9 +495,9 @@ export class Game {
       pitch: this.camera.pitch,
       jump: inVehicle ? false : jump,
       sprint,
-      throttle: inVehicle ? forward : 0,
-      steer: inVehicle ? -strafe : 0,
-      handbrake: inVehicle && this.input.isKeyDown('Space'),
+      throttle: driving ? forward : 0,
+      steer: driving ? -strafe : 0,
+      handbrake: driving && this.input.isKeyDown('Space'),
       weapon: nextWeapon,
       lights: this.headlightsOn(),
       boost: inVehicle && boostDown,
@@ -512,15 +536,28 @@ export class Game {
         'ok',
       );
     }
+    if (this.input.consumeRadio() && self.inVehicle !== 0) {
+      this.cycleRadio();
+    }
     this.updateFiring(nowMs, self);
+  }
+
+  private cycleRadio(): void {
+    this.radioChannel = (this.radioChannel + 1) % RADIO_CHANNELS.length;
+    this.audio.setRadioChannel(this.radioChannel);
+    localStorage.setItem(RADIO_STORAGE_KEY, String(this.radioChannel));
+    this.hud.showRadio(RADIO_CHANNELS[this.radioChannel].name, this.radioChannel);
   }
 
   private updateFiring(nowMs: number, self: SelfSnapshot): void {
     const clicked = this.input.consumeClick();
-    if (self.dead || self.inVehicle !== 0) return;
+    if (self.dead) return;
+    const inVehicle = self.inVehicle !== 0;
+    const weaponId = WEAPON_BY_INDEX[self.weapon] ?? 'pistol';
+    if (inVehicle && !DRIVEBY_WEAPONS.includes(weaponId)) return;
     if (self.reloadIn > 0 || self.mag <= 0) return;
 
-    const spec = WEAPONS[WEAPON_BY_INDEX[self.weapon] ?? 'pistol'];
+    const spec = WEAPONS[weaponId];
     const want = spec.automatic ? this.input.firing : clicked;
     if (!want || nowMs < this.nextShotAt) return;
 
@@ -534,11 +571,20 @@ export class Game {
     const rightX = Math.cos(this.camera.yaw);
     const rightZ = -Math.sin(this.camera.yaw);
 
-    this.effects.muzzle(
-      this.visual.x + rightX * 0.3 + dirX * 0.6,
-      this.visual.y + 1.52,
-      this.visual.z + rightZ * 0.3 + dirZ * 0.6,
-    );
+    if (inVehicle) {
+      const side = self.seat === 0 ? -1 : 1;
+      this.effects.muzzle(
+        this.visual.x + rightX * 0.55 * side + dirX * 0.5,
+        1.25,
+        this.visual.z + rightZ * 0.55 * side + dirZ * 0.5,
+      );
+    } else {
+      this.effects.muzzle(
+        this.visual.x + rightX * 0.3 + dirX * 0.6,
+        this.visual.y + 1.52,
+        this.visual.z + rightZ * 0.3 + dirZ * 0.6,
+      );
+    }
     this.audio.shoot(spec.index, 1);
   }
 
@@ -590,6 +636,7 @@ export class Game {
     if (!latest) return;
     const seen = new Set<number>();
     const selfVehicle = this.selfSnapshot?.inVehicle ?? 0;
+    const selfSeat = this.selfSnapshot?.seat ?? -1;
 
     for (const id of latest.vehicles.keys()) {
       seen.add(id);
@@ -612,7 +659,7 @@ export class Game {
 
       let vx = pose.x;
       let vz = pose.z;
-      if (id === selfVehicle) {
+      if (id === selfVehicle && selfSeat === 0) {
         vx = this.visual.x;
         vz = this.visual.z;
       } else {
@@ -633,7 +680,7 @@ export class Game {
       }
     }
 
-    if (selfVehicle !== 0) {
+    if (selfVehicle !== 0 && selfSeat === 0) {
       const entry = this.vehicleVisuals.get(selfVehicle);
       if (entry) {
         const selfVehHp = latest.vehicles.get(selfVehicle)?.[8] ?? 100;
@@ -901,6 +948,10 @@ export class Game {
     const vehicleRow = this.selfVehicleRow();
     const vehicleHp = inVehicleId !== 0 ? (vehicleRow?.[8] ?? 100) : 100;
     const tuningFlags = self?.tuning ?? 0;
+    const seat = self?.seat ?? -1;
+    const driveBy =
+      inVehicleId !== 0 &&
+      DRIVEBY_WEAPONS.includes(WEAPON_BY_INDEX[self?.weapon ?? 0] ?? 'pistol');
     const missionDist = self?.mission
       ? Math.hypot(self.mission.x - this.visual.x, self.mission.z - this.visual.z)
       : undefined;
@@ -924,7 +975,7 @@ export class Game {
       hp: self?.hp ?? 100,
       armor: self?.armor ?? 0,
       money: self?.money ?? 0,
-      weaponLabel: inVehicleId !== 0 ? 'Trong xe' : spec.label,
+      weaponLabel: inVehicleId !== 0 && !driveBy ? 'Trong xe' : spec.label,
       mag: self?.mag ?? 0,
       reserve: self?.reserve ?? 0,
       reloading: (self?.reloadIn ?? 0) > 0,
@@ -936,6 +987,8 @@ export class Game {
       deaths: self?.deaths ?? 0,
       fps: this.fps,
       inVehicle: inVehicleId !== 0,
+      seat,
+      driveBy,
       vehicleHp,
       nitro: self?.nitro ?? 0,
       hasNitro: inVehicleId !== 0 && (tuningFlags & VEHICLE_TUNING_FLAG.nitro) !== 0,

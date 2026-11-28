@@ -234,6 +234,7 @@ export class TrafficManager {
         type,
         car: createCarState(spawn.x, spawn.z, DIR_YAWS[spawn.dir]),
         driverId: -(20000 + id),
+        passengers: [],
         hp: maxHp,
         maxHp,
         wrecked: false,

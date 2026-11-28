@@ -273,6 +273,7 @@ export class PoliceManager {
       type: 'police',
       car: createCarState(pos.x, pos.z, yaw),
       driverId: -copId,
+      passengers: [],
       hp: maxHp,
       maxHp,
       wrecked: false,

@@ -161,6 +161,8 @@ export interface SelfSnapshot {
   dead: boolean;
   respawnIn: number;
   inVehicle: number;
+  /** -1 on foot, 0 = driver, >= 1 = passenger seat. */
+  seat: number;
   kills: number;
   deaths: number;
   wanted: number;

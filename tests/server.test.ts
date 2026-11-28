@@ -11,10 +11,11 @@ import {
   POLICE,
   TUNING_ARMOR_HP_MULTIPLIER,
   TUNING_COSTS,
+  VEHICLES,
   tuningFlags,
 } from '../shared/config';
 import { GameRoom } from '../server/room';
-import type { PlayerConnection } from '../server/room';
+import type { PlayerConnection, ServerPlayer } from '../server/room';
 import { ProfileStore } from '../server/persistence';
 import { createGameServer } from '../server/gameServer';
 import type { GameServer } from '../server/gameServer';
@@ -136,7 +137,7 @@ describe('game room', () => {
     store.close();
   });
 
-  it('lets a player enter and drive an unoccupied vehicle, and blocks a second driver', () => {
+  it('lets a player enter and drive, and a second player ride as a passenger', () => {
     const store = new ProfileStore(':memory:');
     const room = new GameRoom(store);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Driver');
@@ -147,13 +148,25 @@ describe('game room', () => {
     player.move.z = vehicle.car.z;
     room.handleVehicle(player, 'enter');
     expect(player.vehicleId).toBe(vehicle.id);
+    expect(player.seat).toBe(0);
     expect(vehicle.driverId).toBe(player.id);
 
     other.move.x = vehicle.car.x;
     other.move.z = vehicle.car.z + 0.5;
     room.handleVehicle(other, 'enter');
-    expect(other.vehicleId).toBeNull();
+    expect(other.vehicleId).toBe(vehicle.id);
+    expect(other.seat).toBe(1);
     expect(vehicle.driverId).toBe(player.id);
+    expect(vehicle.passengers[0]).toBe(other.id);
+
+    // A passenger cannot drive: throttle input leaves the car parked.
+    const parkedX = vehicle.car.x;
+    const parkedZ = vehicle.car.z;
+    for (let seq = 1; seq <= 10; seq++) {
+      room.handleInput(other, inputFor(seq, { throttle: 1, steer: 0 }));
+    }
+    expect(vehicle.car.x).toBe(parkedX);
+    expect(vehicle.car.z).toBe(parkedZ);
 
     const beforeX = vehicle.car.x;
     const beforeZ = vehicle.car.z;
@@ -162,12 +175,166 @@ describe('game room', () => {
     }
     expect(Math.hypot(vehicle.car.x - beforeX, vehicle.car.z - beforeZ)).toBeGreaterThan(0.2);
 
+    // Drive-by shooting is now allowed with a whitelisted weapon.
     room.handleShoot(player, 0, 0);
-    expect(room.events.some((event) => event.k === 'shot')).toBe(false);
+    expect(room.events.some((event) => event.k === 'shot')).toBe(true);
 
     room.handleVehicle(player, 'exit');
     expect(player.vehicleId).toBeNull();
     expect(vehicle.driverId).toBeNull();
+    store.close();
+  });
+
+  it('assigns driver and passenger seats and rejects a full vehicle', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const vehicle = [...room.vehicles.values()][0];
+    const seats = VEHICLES[vehicle.type].seats;
+    for (const other of [...room.vehicles.values()]) {
+      if (other.id !== vehicle.id) room.vehicles.delete(other.id);
+    }
+
+    const occupants: ServerPlayer[] = [];
+    for (let i = 0; i < seats; i++) {
+      const player = room.addPlayer(
+        fakeConnection([]),
+        `seat-token-${i}`.padEnd(20, 'x'),
+        `Seat${i}`,
+      );
+      player.move.x = vehicle.car.x + 0.2;
+      player.move.z = vehicle.car.z;
+      room.handleVehicle(player, 'enter');
+      occupants.push(player);
+    }
+
+    expect(vehicle.driverId).toBe(occupants[0].id);
+    expect(occupants[0].seat).toBe(0);
+    for (let seat = 1; seat < seats; seat++) {
+      expect(occupants[seat].seat).toBe(seat);
+      expect(vehicle.passengers[seat - 1]).toBe(occupants[seat].id);
+    }
+    const snap = room.snapshotFor(occupants[1]);
+    expect(snap.self.seat).toBe(1);
+    expect(snap.self.inVehicle).toBe(vehicle.id);
+
+    const extra = room.addPlayer(fakeConnection([]), 'seat-token-extra-xxxx', 'Extra');
+    extra.move.x = vehicle.car.x;
+    extra.move.z = vehicle.car.z;
+    room.handleVehicle(extra, 'enter');
+    expect(extra.vehicleId).toBeNull();
+    expect(extra.seat).toBe(-1);
+
+    room.handleVehicle(occupants[0], 'exit');
+    expect(vehicle.driverId).toBeNull();
+    room.handleVehicle(occupants[1], 'exit');
+    expect(vehicle.passengers[0]).toBe(0);
+    store.close();
+  });
+
+  it('keeps passengers synced to their seat offset as the vehicle moves', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 20_000;
+    const room = new GameRoom(store, () => clock);
+    const vehicle = [...room.vehicles.values()][0];
+    for (const other of [...room.vehicles.values()]) {
+      if (other.id !== vehicle.id) room.vehicles.delete(other.id);
+    }
+    const driver = room.addPlayer(fakeConnection([]), TOKEN_A, 'Driver');
+    const passenger = room.addPlayer(fakeConnection([]), TOKEN_B, 'Rider');
+    driver.move.x = vehicle.car.x + 0.3;
+    driver.move.z = vehicle.car.z;
+    room.handleVehicle(driver, 'enter');
+    passenger.move.x = vehicle.car.x + 0.3;
+    passenger.move.z = vehicle.car.z + 0.2;
+    room.handleVehicle(passenger, 'enter');
+    expect(passenger.seat).toBe(1);
+
+    vehicle.car.x = 0;
+    vehicle.car.z = 4;
+    vehicle.car.yaw = 0.6;
+    clock += 0.1;
+    room.handleInput(driver, inputFor(1, { throttle: 0, steer: 0 }));
+    room.tick();
+
+    const offsets = VEHICLES[vehicle.type].seatOffsets;
+    const offset = offsets[1];
+    const cos = Math.cos(vehicle.car.yaw);
+    const sin = Math.sin(vehicle.car.yaw);
+    expect(passenger.move.x).toBeCloseTo(vehicle.car.x + offset.x * cos + offset.z * sin, 4);
+    expect(passenger.move.z).toBeCloseTo(vehicle.car.z - offset.x * sin + offset.z * cos, 4);
+
+    for (let seq = 2; seq <= 12; seq++) {
+      room.handleInput(driver, inputFor(seq, { throttle: 1 }));
+    }
+    clock += 0.1;
+    room.tick();
+    const cos2 = Math.cos(vehicle.car.yaw);
+    const sin2 = Math.sin(vehicle.car.yaw);
+    expect(passenger.move.x).toBeCloseTo(vehicle.car.x + offset.x * cos2 + offset.z * sin2, 4);
+    expect(passenger.move.z).toBeCloseTo(vehicle.car.z - offset.x * sin2 + offset.z * cos2, 4);
+    expect(
+      Math.hypot(passenger.move.x - vehicle.car.x, passenger.move.z - vehicle.car.z),
+    ).toBeGreaterThan(0.2);
+    store.close();
+  });
+
+  it('lets a passenger shoot out of the window without hitting their own vehicle', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 30_000;
+    const room = new GameRoom(store, () => clock);
+    const vehicle = [...room.vehicles.values()][0];
+    for (const other of [...room.vehicles.values()]) {
+      if (other.id !== vehicle.id) room.vehicles.delete(other.id);
+    }
+    const driver = room.addPlayer(fakeConnection([]), TOKEN_A, 'Wheelman');
+    const passenger = room.addPlayer(fakeConnection([]), TOKEN_B, 'Gunner');
+    const victim = room.addPlayer(fakeConnection([]), 'victim-token-xxxxxx', 'Target');
+
+    driver.move.x = vehicle.car.x + 0.3;
+    driver.move.z = vehicle.car.z;
+    room.handleVehicle(driver, 'enter');
+    passenger.move.x = vehicle.car.x + 0.3;
+    passenger.move.z = vehicle.car.z + 0.2;
+    room.handleVehicle(passenger, 'enter');
+    expect(passenger.seat).toBe(1);
+
+    // Clear intersection so the shot has no buildings or other cars in the way.
+    vehicle.car.x = 0;
+    vehicle.car.z = 4;
+    vehicle.car.yaw = 0;
+    room.handleInput(driver, inputFor(1, { throttle: 0, steer: 0 }));
+    room.handleInput(passenger, inputFor(1));
+    victim.move.x = passenger.move.x + 0.55;
+    victim.move.z = vehicle.car.z - 8;
+    victim.move.yaw = 0;
+
+    const vehicleHp = vehicle.hp;
+    room.handleShoot(passenger, 0, 0);
+
+    expect(victim.hp).toBeLessThan(PLAYER.maxHealth);
+    expect(vehicle.hp).toBe(vehicleHp);
+    expect(passenger.loadout.ammo.pistol.mag).toBe(11);
+    const shot = room.events.find((event) => event.k === 'shot' && event.id === passenger.id);
+    expect(shot).toBeDefined();
+    if (shot && shot.k === 'shot') {
+      expect(shot.oy).toBeCloseTo(1.25, 2);
+    }
+    store.close();
+  });
+
+  it('rejects drive-by shots with a non-drive-by weapon', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const vehicle = [...room.vehicles.values()][0];
+    const driver = room.addPlayer(fakeConnection([]), TOKEN_A, 'Driver');
+    driver.move.x = vehicle.car.x + 0.3;
+    driver.move.z = vehicle.car.z;
+    room.handleVehicle(driver, 'enter');
+    driver.loadout.unlocked |= 1 << 2;
+    driver.loadout.current = 'shotgun';
+    const eventsBefore = room.events.length;
+    room.handleShoot(driver, 0, 0);
+    expect(room.events.length).toBe(eventsBefore);
     store.close();
   });
 
@@ -353,6 +520,7 @@ describe('game room', () => {
     const initialColor = vehicle.colorSeed ?? vehicle.id;
     player.wanted = 3;
     player.vehicleId = vehicle.id;
+    player.seat = 0;
     vehicle.driverId = player.id;
     const spray = room.city.pois.find((p) => p.kind === 'spray')!;
     vehicle.car.x = spray.x;

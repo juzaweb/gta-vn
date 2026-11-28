@@ -129,8 +129,17 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
 export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
 export const DEFAULT_UNLOCKED_WEAPONS = (1 << 0) | (1 << 1);
+/** Weapons allowed while sitting in a vehicle. */
+export const DRIVEBY_WEAPONS: readonly WeaponId[] = ['pistol', 'smg'];
 
 export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police';
+
+export interface SeatOffset {
+  /** Lateral offset in vehicle local space (right is positive). */
+  x: number;
+  /** Longitudinal offset in vehicle local space (forward is negative). */
+  z: number;
+}
 
 export interface VehicleSpec {
   index: number;
@@ -147,6 +156,10 @@ export interface VehicleSpec {
   height: number;
   maxHp: number;
   colors: number[];
+  /** Total seats including the driver seat (index 0). */
+  seats: number;
+  /** Seat local offsets, index 0 is the driver. */
+  seatOffsets: readonly SeatOffset[];
 }
 
 export const VEHICLES: Record<VehicleType, VehicleSpec> = {
@@ -165,6 +178,13 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     height: 1.35,
     maxHp: 200,
     colors: [0xb8c4cc, 0x2f6f8f, 0x8f2f2f, 0x2f8f5a, 0xd8d2c4, 0x3a3f47],
+    seats: 4,
+    seatOffsets: [
+      { x: -0.45, z: -0.45 },
+      { x: 0.45, z: -0.45 },
+      { x: -0.45, z: 0.85 },
+      { x: 0.45, z: 0.85 },
+    ],
   },
   sport: {
     index: 1,
@@ -181,6 +201,11 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     height: 1.15,
     maxHp: 160,
     colors: [0xf0b429, 0xd94f2b, 0x1f1f24, 0x2f5fd0, 0xe8e8e8],
+    seats: 2,
+    seatOffsets: [
+      { x: -0.42, z: -0.05 },
+      { x: 0.42, z: -0.05 },
+    ],
   },
   truck: {
     index: 2,
@@ -197,6 +222,11 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     height: 2.1,
     maxHp: 320,
     colors: [0x6d6f61, 0x8a3b2d, 0x3f5a6b, 0xb0a888],
+    seats: 2,
+    seatOffsets: [
+      { x: -0.55, z: -0.3 },
+      { x: 0.55, z: -0.3 },
+    ],
   },
   police: {
     index: 3,
@@ -213,6 +243,13 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     height: 1.38,
     maxHp: 240,
     colors: [0x141923],
+    seats: 4,
+    seatOffsets: [
+      { x: -0.45, z: -0.45 },
+      { x: 0.45, z: -0.45 },
+      { x: -0.45, z: 0.85 },
+      { x: 0.45, z: 0.85 },
+    ],
   },
 };
 

@@ -235,6 +235,7 @@ export class FreemodeEventManager {
       type: 'truck',
       car,
       driverId: null,
+      passengers: [],
       hp: FREEMODE_EVENTS.armoredTruck.maxHp,
       maxHp: FREEMODE_EVENTS.armoredTruck.maxHp,
       colorSeed: ARMORED_TRUCK_COLOR_SEED,

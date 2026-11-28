@@ -36,13 +36,13 @@ Biến những pha rượt đuổi bằng xe trong GTA-VN thành trải nghiệm
    - Nhấn `N` (hoặc cuộn chuột giữa khi đang lái) để chuyển kênh; hiện banner nổi mượt 2.5 giây.
 
 ## Task list
-- [ ] **P1 — Shared Multi-seat & Drive-By Rules**:
+- [x] **P1 — Shared Multi-seat & Drive-By Rules**:
   - Cập nhật `shared/config.ts`: thêm `seats` (số ghế) và `seatOffsets` cho từng `VehicleType` (`sedan: 4`, `police: 4`, `sport: 2`, `truck: 2`), thêm danh sách `DRIVEBY_WEAPONS`.
   - Cập nhật `shared/protocol.ts`: thêm `seat: number` vào `SelfSnapshot`, hỗ trợ thông tin hành khách trong `VehicleRow` hoặc `PlayerRow`.
-- [ ] **P2 — Server Passenger & Drive-By Validation**:
+- [x] **P2 — Server Passenger & Drive-By Validation**:
   - Cập nhật `server/room.ts`: quản lý mảng `seats` trên `ServerVehicle`, xử lý `enter`/`exit` cho cả tài xế và ghế phụ, cập nhật vị trí hành khách đồng bộ theo xe ở mỗi tick.
   - Mở khóa `handleShoot` khi `inVehicle > 0` với vũ khí thuộc `DRIVEBY_WEAPONS` và truyền `ignoreVehicleId = player.inVehicle` vào `castShot`.
-- [ ] **P3 — Client Drive-By Aiming, Passenger Sync & Car Radio**:
+- [x] **P3 — Client Drive-By Aiming, Passenger Sync & Car Radio**:
   - `src/game/game.ts` & `src/game/input.ts`: phân biệt điều khiển xe (`seat === 0`) và ngồi ghế phụ (`seat > 0`), cho phép bắn & nạp đạn trong xe, thêm phím `N` đổi kênh Radio.
   - `src/game/audio.ts`: thêm `CarRadioEngine` tổng hợp 4 kênh nhạc WebAudio và tự mute khi xuống xe hoặc mở chat.
   - `src/ui/hud.ts` & `src/styles.css`: thêm banner Radio kiểu bánh xe/hộp thông báo góc trên và chỉ báo ghế (`Tài xế` / `Ghế phụ`).

@@ -16,6 +16,8 @@ export interface HudState {
   deaths: number;
   fps: number;
   inVehicle: boolean;
+  seat: number;
+  driveBy: boolean;
   vehicleHp: number;
   /** Nitro gauge of the driven car, `0..100`; hidden when no kit is installed. */
   nitro: number;
@@ -72,6 +74,14 @@ const TEMPLATE = /* html */ `
       <div class="hud-event-meta" data-el="event-meta"></div>
     </div>
     <div class="hud-toast" data-el="toast"></div>
+    <div class="hud-radio" data-el="radio">
+      <div class="hud-radio-icon">♫</div>
+      <div class="hud-radio-info">
+        <div class="hud-radio-label">Radio</div>
+        <div class="hud-radio-name" data-el="radio-name">Tắt Radio</div>
+      </div>
+      <div class="hud-radio-key">N</div>
+    </div>
     <div class="hud-interact" data-el="interact"></div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
@@ -81,6 +91,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
     </div>
     <div class="hud-bottom-right">
+      <div class="hud-seat" data-el="seat">Tài xế</div>
       <div class="hud-vehicle-hp" data-el="vehicle-hp-box">
         <div class="hud-vehicle-label">Độ bền xe <span data-el="vehicle-hp-text">100%</span></div>
         <div class="hud-vehicle-bar"><div class="hud-vehicle-fill" data-el="vehicle-hp-fill"></div></div>
@@ -149,6 +160,10 @@ export class Hud {
   private readonly interactEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
+  private readonly radioEl: HTMLElement;
+  private readonly radioName: HTMLElement;
+  private radioTimer = 0;
+  private readonly seatEl: HTMLElement;
   private readonly killsEl: HTMLElement;
   private readonly deathsEl: HTMLElement;
   private readonly weaponEl: HTMLElement;
@@ -206,6 +221,9 @@ export class Hud {
     this.eventMeta = el(hud, 'event-meta');
     this.interactEl = el(hud, 'interact');
     this.toastEl = el(hud, 'toast');
+    this.radioEl = el(hud, 'radio');
+    this.radioName = el(hud, 'radio-name');
+    this.seatEl = el(hud, 'seat');
     this.killsEl = el(hud, 'kills');
     this.deathsEl = el(hud, 'deaths');
     this.weaponEl = el(hud, 'weapon');
@@ -263,6 +281,12 @@ export class Hud {
       this.deathCountdown.textContent = `Hồi sinh sau ${Math.max(0, state.respawnIn).toFixed(1)} giây`;
     }
     this.root.classList.toggle('in-vehicle', state.inVehicle);
+    this.root.classList.toggle('drive-by', state.driveBy);
+    this.seatEl.classList.toggle('visible', state.inVehicle);
+    if (state.inVehicle) {
+      this.seatEl.textContent = state.seat > 0 ? 'Ghế phụ' : 'Tài xế';
+      this.seatEl.dataset.seat = String(state.seat);
+    }
     if (state.inVehicle) {
       const vhp = Math.max(0, Math.min(100, Math.round(state.vehicleHp)));
       this.vehicleHpFill.style.width = `${vhp}%`;
@@ -343,6 +367,16 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.classList.remove('visible');
     }, 3400);
+  }
+
+  showRadio(name: string, channel: number): void {
+    this.radioName.textContent = name;
+    this.radioEl.dataset.channel = String(channel);
+    this.radioEl.classList.add('visible');
+    window.clearTimeout(this.radioTimer);
+    this.radioTimer = window.setTimeout(() => {
+      this.radioEl.classList.remove('visible');
+    }, 2500);
   }
 
   setStatus(text: string, kind: 'ok' | 'warn' | 'bad'): void {

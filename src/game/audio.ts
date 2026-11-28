@@ -1,3 +1,190 @@
+export interface RadioChannelInfo {
+  name: string;
+}
+
+export const RADIO_CHANNELS: readonly RadioChannelInfo[] = [
+  { name: 'Tắt Radio' },
+  { name: 'Saigon Lo-Fi' },
+  { name: 'V-Rock Synth' },
+  { name: 'Night Phonk' },
+  { name: 'Police Scanner' },
+];
+
+const RADIO_VOLUME = 0.5;
+const RADIO_BPM = [0, 90, 118, 130, 80];
+const LOFI_CHORDS: readonly (readonly number[])[] = [
+  [220, 261.63, 329.63],
+  [220, 261.63, 349.23],
+  [196, 246.94, 293.66],
+  [174.61, 220, 261.63],
+];
+const VROCK_BASS = [55, 55, 65.41, 49, 55, 55, 73.42, 49];
+const VROCK_ARP = [440, 523.25, 659.25, 880, 659.25, 523.25, 587.33, 493.88];
+const PHONK_BASS = [55, 55, 46.25, 41.2];
+
+/**
+ * Client-only procedural car radio. It synthesises four music channels with a
+ * lightweight WebAudio step sequencer; nothing here touches the network.
+ */
+export class CarRadioEngine {
+  private readonly ctx: AudioContext;
+  private readonly out: GainNode;
+  private readonly noise: AudioBuffer;
+  private channel = 0;
+  private step = 0;
+  private nextStepTime = 0;
+  private appliedActive = false;
+
+  constructor(ctx: AudioContext, destination: AudioNode, noise: AudioBuffer) {
+    this.ctx = ctx;
+    this.noise = noise;
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    this.out.connect(destination);
+  }
+
+  setChannel(channel: number): void {
+    const next = Math.max(0, Math.min(RADIO_CHANNELS.length - 1, Math.floor(channel)));
+    if (next === this.channel) return;
+    this.channel = next;
+    this.step = 0;
+    this.nextStepTime = 0;
+  }
+
+  update(active: boolean): void {
+    const now = this.ctx.currentTime;
+    if (active !== this.appliedActive) {
+      this.appliedActive = active;
+      this.out.gain.cancelScheduledValues(now);
+      this.out.gain.setTargetAtTime(active ? RADIO_VOLUME : 0, now, 0.12);
+      this.step = 0;
+      this.nextStepTime = 0;
+    }
+    if (!active || this.channel <= 0) return;
+    if (this.nextStepTime < now) this.nextStepTime = now + 0.04;
+    const horizon = now + 0.24;
+    while (this.nextStepTime < horizon) {
+      this.scheduleStep(this.channel, this.step, this.nextStepTime);
+      this.nextStepTime += 60 / RADIO_BPM[this.channel] / 4;
+      this.step += 1;
+    }
+  }
+
+  private scheduleStep(channel: number, step: number, time: number): void {
+    if (channel === 1) this.lofi(step, time);
+    else if (channel === 2) this.vrock(step, time);
+    else if (channel === 3) this.phonk(step, time);
+    else if (channel === 4) this.scanner(step, time);
+  }
+
+  private lofi(step: number, time: number): void {
+    const inBar = step % 16;
+    const chord = LOFI_CHORDS[Math.floor(step / 16) % LOFI_CHORDS.length];
+    if (inBar === 0) {
+      for (const freq of chord) this.note('triangle', freq, time, 1.5, 0.045, 1800);
+      this.note('sine', chord[0] / 2, time, 1.1, 0.09);
+    }
+    if (inBar === 8) this.note('sine', chord[0] / 2, time, 0.8, 0.07);
+    if (step % 2 === 1) this.crackle(time, 0.018);
+  }
+
+  private vrock(step: number, time: number): void {
+    const beat = step % 16;
+    if (beat % 2 === 0) {
+      const bass = VROCK_BASS[Math.floor(step / 2) % VROCK_BASS.length];
+      this.note('sawtooth', bass, time, 0.16, 0.09, 700);
+    }
+    if (beat % 2 === 1) {
+      const arp = VROCK_ARP[Math.floor(step / 2) % VROCK_ARP.length];
+      this.note('square', arp, time, 0.12, 0.035, 3200);
+    }
+    if (beat % 4 === 2) this.hat(time, 0.02);
+  }
+
+  private phonk(step: number, time: number): void {
+    const beat = step % 16;
+    if (beat === 0 || beat === 6 || beat === 10) {
+      const bass = PHONK_BASS[Math.floor(step / 8) % PHONK_BASS.length];
+      this.note('sine', bass, time, 0.35, 0.12);
+    }
+    if (beat % 4 === 2) this.note('square', 780, time, 0.06, 0.035, 2400);
+    if (beat % 2 === 0) this.hat(time, 0.016);
+    if (beat === 8) this.note('sine', PHONK_BASS[0] * 2, time, 0.2, 0.05);
+  }
+
+  private scanner(step: number, time: number): void {
+    this.crackle(time, step % 2 === 0 ? 0.02 : 0.012);
+    if (step % 24 === 0) {
+      this.note('square', 1180, time, 0.07, 0.03);
+      this.note('square', 1480, time + 0.09, 0.07, 0.03);
+    }
+    if (step % 64 === 32) this.note('sawtooth', 180, time, 0.5, 0.02, 900);
+  }
+
+  private note(
+    type: OscillatorType,
+    frequency: number,
+    time: number,
+    duration: number,
+    volume: number,
+    cutoff?: number,
+  ): void {
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(frequency, time);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), time + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    if (cutoff) {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+    gain.connect(this.out);
+    osc.start(time);
+    osc.stop(time + duration + 0.02);
+  }
+
+  private hat(time: number, volume: number): void {
+    this.noiseBurst(time, 0.045, 6500, 'highpass', volume);
+  }
+
+  private crackle(time: number, volume: number): void {
+    this.noiseBurst(time, 0.03, 2600 + Math.random() * 3200, 'bandpass', volume);
+  }
+
+  private noiseBurst(
+    time: number,
+    duration: number,
+    frequency: number,
+    type: BiquadFilterType,
+    volume: number,
+  ): void {
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, time);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.out);
+    source.start(time, Math.random() * 1.5);
+    source.stop(time + duration + 0.01);
+  }
+
+  dispose(): void {
+    this.out.disconnect();
+  }
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -14,6 +201,8 @@ export class GameAudio {
   private turboSource: AudioBufferSourceNode | null = null;
   private turboFilter: BiquadFilterNode | null = null;
   private enabled = true;
+  private radioEngine: CarRadioEngine | null = null;
+  private radioChannel = 0;
 
   ensure(): void {
     if (!this.enabled) return;
@@ -99,6 +288,9 @@ export class GameAudio {
     this.turboSource = turboSource;
     this.turboFilter = turboFilter;
     this.turboGain = turboGain;
+
+    this.radioEngine = new CarRadioEngine(ctx, master, buffer);
+    this.radioEngine.setChannel(this.radioChannel);
 
     void ctx.resume();
   }
@@ -284,7 +476,18 @@ export class GameAudio {
     this.tone(52, 20, 1.8, 0.22, 'sawtooth');
   }
 
+  setRadioChannel(channel: number): void {
+    this.radioChannel = channel;
+    this.radioEngine?.setChannel(channel);
+  }
+
+  radio(active: boolean): void {
+    this.radioEngine?.update(active && this.enabled);
+  }
+
   dispose(): void {
+    this.radioEngine?.dispose();
+    this.radioEngine = null;
     this.engineOsc?.stop();
     this.sirenOsc?.stop();
     for (const source of [this.rainSource, this.turboSource]) {

@@ -9,7 +9,7 @@ import type { CarState } from '../../shared/sim/vehicle';
 
 interface PendingStep {
   seq: number;
-  mode: 'foot' | 'car';
+  mode: 'foot' | 'car' | 'locked';
   message: InputMessage;
   /** Resolved once when the input was sampled so replays stay deterministic. */
   nitroActive: boolean;
@@ -20,6 +20,8 @@ export class Predictor {
   car: CarState | null = null;
   carId = 0;
   carType: VehicleType = 'sedan';
+  /** -1 on foot, 0 = driver, >= 1 = passenger. */
+  seat = -1;
   pending: PendingStep[] = [];
   engineLevel = 0;
   hasNitro = false;
@@ -36,6 +38,7 @@ export class Predictor {
     this.state = createPlayerState(x, z, yaw);
     this.car = null;
     this.carId = 0;
+    this.seat = -1;
     this.pending.length = 0;
     this.engineLevel = 0;
     this.hasNitro = false;
@@ -46,7 +49,7 @@ export class Predictor {
   step(message: InputMessage, colliders: readonly Aabb[]): void {
     const pending: PendingStep = {
       seq: message.seq,
-      mode: this.car ? 'car' : 'foot',
+      mode: this.seat > 0 ? 'locked' : this.car ? 'car' : 'foot',
       message,
       nitroActive: this.car ? this.resolveBoost(message) : false,
     };
@@ -67,6 +70,10 @@ export class Predictor {
 
   private applyStep(step: PendingStep, colliders: readonly Aabb[]): void {
     const message = step.message;
+    if (step.mode === 'locked') {
+      // Passengers are driven by the server: position comes from snapshots only.
+      return;
+    }
     if (step.mode === 'car') {
       if (!this.car) return;
       stepVehicle(
@@ -119,6 +126,7 @@ export class Predictor {
     vehicles: Map<number, VehicleRow>,
     colliders: readonly Aabb[],
   ): void {
+    this.seat = self.seat;
     if (self.inVehicle !== 0) {
       const row = vehicles.get(self.inVehicle);
       if (row) {
@@ -161,7 +169,7 @@ export class Predictor {
     this.pending = this.pending.filter((step) => step.seq > self.seq);
     for (const step of this.pending) this.applyStep(step, colliders);
 
-    if (this.car) {
+    if (this.car && this.seat <= 0) {
       this.state.x = this.car.x;
       this.state.z = this.car.z;
       this.state.y = 0;
