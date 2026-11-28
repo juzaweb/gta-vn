@@ -3,6 +3,7 @@ import {
   PLAYER,
   PLAYER_FLAG,
   POLICE,
+  VEHICLES,
   WEAPONS,
 } from '../shared/config';
 import type { WeaponId } from '../shared/config';
@@ -77,6 +78,11 @@ export class PoliceManager {
       if (cop.dead && now >= cop.deadAt + POLICE.despawnDeadSec) {
         this.cops.delete(id);
       }
+    }
+
+    for (const vid of this.policeVehicles) {
+      const v = room.vehicles.get(vid);
+      if (!v || v.wrecked) this.policeVehicles.delete(vid);
     }
 
     if (wantedPlayers.length === 0) {
@@ -261,11 +267,17 @@ export class PoliceManager {
     const vehicleId = room.allocateVehicleId();
     const yaw = Math.atan2(-(player.move.x - pos.x), -(player.move.z - pos.z));
 
+    const maxHp = VEHICLES.police.maxHp;
     const vehicle: ServerVehicle = {
       id: vehicleId,
       type: 'police',
       car: createCarState(pos.x, pos.z, yaw),
       driverId: -copId,
+      hp: maxHp,
+      maxHp,
+      wrecked: false,
+      wreckedAt: 0,
+      explodeAt: 0,
     };
     room.vehicles.set(vehicleId, vehicle);
     this.policeVehicles.add(vehicleId);

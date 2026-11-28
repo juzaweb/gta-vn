@@ -478,6 +478,50 @@ body {
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
 }
 
+.hud-vehicle-hp {
+  display: none;
+  margin-bottom: 10px;
+  width: 170px;
+  margin-left: auto;
+}
+
+.hud.in-vehicle .hud-vehicle-hp {
+  display: block;
+}
+
+.hud-vehicle-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.hud-vehicle-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(8, 12, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.hud-vehicle-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #5ec4ff, #2f89d9);
+  transition: width 0.15s ease, background 0.25s ease;
+}
+
+.hud-vehicle-fill[data-level='mid'] {
+  background: linear-gradient(90deg, #ffd166, #e8a11f);
+}
+
+.hud-vehicle-fill[data-level='low'] {
+  background: linear-gradient(90deg, #ef6a52, #b62b1b);
+}
+
 .hud-weapon {
   font-size: 12px;
   letter-spacing: 0.16em;

@@ -11,8 +11,19 @@ export interface ShotTarget {
   alive: boolean;
 }
 
+export interface VehicleTarget {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  width: number;
+  height: number;
+  length: number;
+  alive: boolean;
+}
+
 export interface ShotResult {
-  kind: 'none' | 'world' | 'player';
+  kind: 'none' | 'world' | 'player' | 'vehicle';
   targetId: number;
   t: number;
   x: number;
@@ -47,6 +58,8 @@ export function castShot(
   targets: readonly ShotTarget[],
   colliders: readonly Aabb[],
   shooterId = -1,
+  vehicles: readonly VehicleTarget[] = [],
+  ignoreVehicleId = 0,
 ): ShotResult {
   let bestT = range;
   let kind: ShotResult['kind'] = 'none';
@@ -76,6 +89,32 @@ export function castShot(
       bestT = t;
       kind = 'player';
       targetId = target.id;
+    }
+  }
+
+  for (const vehicle of vehicles) {
+    if (!vehicle.alive || vehicle.id === ignoreVehicleId) continue;
+    const cos = Math.cos(vehicle.yaw);
+    const sin = Math.sin(vehicle.yaw);
+    const rx = origin.x - vehicle.x;
+    const rz = origin.z - vehicle.z;
+    const ox = rx * cos - rz * sin;
+    const oz = rx * sin + rz * cos;
+    const ldx = dir.x * cos - dir.z * sin;
+    const ldz = dir.x * sin + dir.z * cos;
+    const localBox: Aabb = {
+      minX: -vehicle.width / 2,
+      maxX: vehicle.width / 2,
+      minY: 0,
+      maxY: vehicle.height,
+      minZ: -vehicle.length / 2,
+      maxZ: vehicle.length / 2,
+    };
+    const t = rayAabb(ox, origin.y, oz, ldx, dir.y, ldz, bestT, localBox);
+    if (t !== null && t >= 0 && t < bestT) {
+      bestT = t;
+      kind = 'vehicle';
+      targetId = vehicle.id;
     }
   }
 

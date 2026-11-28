@@ -9,15 +9,20 @@ export class CarVisual {
   private readonly wheelRadius: number;
   private sirenRed: THREE.MeshStandardMaterial | null = null;
   private sirenBlue: THREE.MeshStandardMaterial | null = null;
+  private readonly bodyMaterial: THREE.MeshStandardMaterial;
+  private readonly originalColor: number;
+  private wrecked = false;
 
   constructor(type: VehicleType, colorSeed: number) {
     const spec = VEHICLES[type];
     const color = spec.colors[Math.abs(colorSeed) % spec.colors.length];
+    this.originalColor = color;
     const bodyMaterial = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.45,
       metalness: 0.35,
     });
+    this.bodyMaterial = bodyMaterial;
     const glassMaterial = new THREE.MeshStandardMaterial({
       color: 0x1b2733,
       roughness: 0.15,
@@ -190,6 +195,20 @@ export class CarVisual {
   private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
     this.disposables.push(geometry);
     return geometry;
+  }
+
+  setWrecked(wrecked: boolean): void {
+    if (this.wrecked === wrecked) return;
+    this.wrecked = wrecked;
+    if (wrecked) {
+      this.bodyMaterial.color.setHex(0x222428);
+      this.bodyMaterial.roughness = 0.95;
+      this.bodyMaterial.metalness = 0.08;
+    } else {
+      this.bodyMaterial.color.setHex(this.originalColor);
+      this.bodyMaterial.roughness = 0.45;
+      this.bodyMaterial.metalness = 0.35;
+    }
   }
 
   update(dt: number, speed: number, sirenActive = false): void {

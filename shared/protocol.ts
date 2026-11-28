@@ -69,8 +69,9 @@ export type PlayerRow = [
   number,
   number,
 ];
-export type VehicleRow = [number, number, number, number, number, number, number, number];
+export type VehicleRow = [number, number, number, number, number, number, number, number, number];
 export type PoliceRow = [number, number, number, number, number, number, number, number];
+export type CivilianRow = [number, number, number, number, number, number];
 
 export interface SelfSnapshot {
   id: number;
@@ -105,7 +106,8 @@ export type GameEvent =
   | { k: 'leave'; id: number }
   | { k: 'enter'; id: number; v: number }
   | { k: 'exit'; id: number; v: number }
-  | { k: 'respawn'; id: number; x: number; y: number; z: number };
+  | { k: 'respawn'; id: number; x: number; y: number; z: number }
+  | { k: 'explode'; id: number; x: number; y: number; z: number };
 
 export interface SnapshotMessage {
   t: 'snap';
@@ -114,6 +116,7 @@ export interface SnapshotMessage {
   p: PlayerRow[];
   v: VehicleRow[];
   police?: PoliceRow[];
+  civilians?: CivilianRow[];
   ev: GameEvent[];
 }
 

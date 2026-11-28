@@ -1,6 +1,7 @@
 import { TICK_MS } from '../../shared/config';
 import { angleLerp, clamp, lerp } from '../../shared/math';
 import type {
+  CivilianRow,
   GameEvent,
   PlayerRow,
   PoliceRow,
@@ -18,6 +19,7 @@ export interface SnapshotView {
   players: Map<number, PlayerRow>;
   vehicles: Map<number, VehicleRow>;
   police: Map<number, PoliceRow>;
+  civilians: Map<number, CivilianRow>;
   events: GameEvent[];
 }
 
@@ -50,6 +52,15 @@ export interface VehiclePose {
   type: number;
   speed: number;
   driverId: number;
+  hp: number;
+}
+
+export interface CivilianPose {
+  x: number;
+  z: number;
+  yaw: number;
+  skin: number;
+  flags: number;
 }
 
 function playerPose(row: PlayerRow): PlayerPose {
@@ -74,6 +85,17 @@ function vehiclePose(row: VehicleRow): VehiclePose {
     type: row[1],
     speed: row[6],
     driverId: row[7],
+    hp: row[8] ?? 100,
+  };
+}
+
+function civilianPose(row: CivilianRow): CivilianPose {
+  return {
+    x: row[1],
+    z: row[2],
+    yaw: row[3],
+    skin: row[4],
+    flags: row[5],
   };
 }
 
@@ -103,6 +125,7 @@ export class SnapshotTimeline {
       players: new Map(message.p.map((row) => [row[0], row])),
       vehicles: new Map(message.v.map((row) => [row[0], row])),
       police: new Map((message.police ?? []).map((row) => [row[0], row])),
+      civilians: new Map((message.civilians ?? []).map((row) => [row[0], row])),
       events: message.ev,
     };
     this.views.push(view);
@@ -222,6 +245,7 @@ export class SnapshotTimeline {
       type: poseB.type,
       speed: poseB.speed,
       driverId: poseB.driverId,
+      hp: poseB.hp,
     };
   }
 
@@ -265,6 +289,48 @@ export class SnapshotTimeline {
       yaw: angleLerp(a[4], poseB.yaw, t),
       hp: poseB.hp,
       weapon: poseB.weapon,
+      flags: poseB.flags,
+    };
+  }
+
+  sampleCivilian(id: number): CivilianPose | null {
+    const rt = this.renderTime;
+    let a: CivilianRow | null = null;
+    let at = 0;
+    let b: CivilianRow | null = null;
+    let bt = 0;
+
+    for (let i = this.views.length - 1; i >= 0; i--) {
+      const view = this.views[i];
+      const row = view.civilians.get(id);
+      if (!row) continue;
+      if (view.time <= rt) {
+        a = row;
+        at = view.time;
+        break;
+      }
+    }
+    for (let i = 0; i < this.views.length; i++) {
+      const view = this.views[i];
+      const row = view.civilians.get(id);
+      if (!row) continue;
+      if (view.time > rt) {
+        b = row;
+        bt = view.time;
+        break;
+      }
+    }
+
+    if (!a && !b) return null;
+    if (!a) return civilianPose(b!);
+    if (!b) return civilianPose(a);
+    const t = clamp((rt - at) / Math.max(1, bt - at), 0, 1);
+    const poseB = civilianPose(b);
+    return {
+      x: lerp(a[1], poseB.x, t),
+      z: lerp(a[2], poseB.z, t),
+      yaw: angleLerp(a[3], poseB.yaw, t),
+      skin: poseB.skin,
       flags: poseB.flags,
     };
   }

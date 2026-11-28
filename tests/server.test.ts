@@ -244,6 +244,66 @@ describe('game room', () => {
     expect(shooter.money).toBe(beforeFee - POLICE.hospitalFee);
     store.close();
   });
+
+  it('damages and explodes vehicles, dealing area damage and emitting explode event', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 3000;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Pyro');
+    const bystander = room.addPlayer(fakeConnection([]), TOKEN_B, 'Bystander');
+
+    const vehicle = [...room.vehicles.values()][0];
+    vehicle.car.x = shooter.move.x;
+    vehicle.car.z = shooter.move.z - 12;
+    vehicle.car.yaw = 0;
+    bystander.move.x = vehicle.car.x + 2;
+    bystander.move.z = vehicle.car.z;
+
+    const initialHp = vehicle.hp;
+    room.handleShoot(shooter, 0, -0.05);
+    expect(vehicle.hp).toBeLessThan(initialHp);
+
+    // Finish off the vehicle
+    room.damageVehicle(vehicle, vehicle.hp, shooter, clock);
+    expect(vehicle.wrecked).toBe(true);
+    expect(vehicle.hp).toBe(0);
+    expect(room.events.some((e) => e.k === 'explode' && e.id === vehicle.id)).toBe(true);
+    expect(bystander.hp).toBeLessThan(100);
+
+    const snap = room.snapshotFor(shooter);
+    const vrow = snap.v.find((row) => row[0] === vehicle.id);
+    expect(vrow?.[8]).toBe(0);
+    store.close();
+  });
+
+  it('spawns civilians and traffic, and awards money + wanted on killing a civilian', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 4000;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Citizen');
+
+    for (let i = 0; i < 40; i++) {
+      clock += 0.1;
+      room.tick();
+    }
+
+    expect(room.civilians.civilians.size).toBeGreaterThan(0);
+    expect(room.traffic.units.size).toBeGreaterThan(0);
+
+    const civ = [...room.civilians.civilians.values()][0];
+    civ.move.x = player.move.x;
+    civ.move.z = player.move.z - 5;
+
+    const snap = room.snapshotFor(player);
+    expect((snap.civilians?.length ?? 0)).toBeGreaterThan(0);
+
+    const moneyBefore = player.money;
+    room.civilians.damageCivilian(civ.id, 100, player, 0, clock, room);
+    expect(civ.dead).toBe(true);
+    expect(player.money).toBeGreaterThan(moneyBefore);
+    expect(player.wanted).toBeGreaterThanOrEqual(1);
+    store.close();
+  });
 });
 
 class TestClient {

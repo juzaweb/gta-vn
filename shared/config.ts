@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -116,6 +116,7 @@ export interface VehicleSpec {
   length: number;
   width: number;
   height: number;
+  maxHp: number;
   colors: number[];
 }
 
@@ -133,6 +134,7 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     length: 4.4,
     width: 1.9,
     height: 1.35,
+    maxHp: 200,
     colors: [0xb8c4cc, 0x2f6f8f, 0x8f2f2f, 0x2f8f5a, 0xd8d2c4, 0x3a3f47],
   },
   sport: {
@@ -148,6 +150,7 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     length: 4.5,
     width: 1.95,
     height: 1.15,
+    maxHp: 160,
     colors: [0xf0b429, 0xd94f2b, 0x1f1f24, 0x2f5fd0, 0xe8e8e8],
   },
   truck: {
@@ -163,6 +166,7 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     length: 5.8,
     width: 2.2,
     height: 2.1,
+    maxHp: 320,
     colors: [0x6d6f61, 0x8a3b2d, 0x3f5a6b, 0xb0a888],
   },
   police: {
@@ -178,6 +182,7 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     length: 4.5,
     width: 1.92,
     height: 1.38,
+    maxHp: 240,
     colors: [0x141923],
   },
 };
@@ -204,6 +209,42 @@ export const POLICE = {
   despawnDist: 145,
   despawnDeadSec: 5,
   stuckSec: 1.5,
+} as const;
+
+export const CIVILIANS = {
+  maxGlobal: 40,
+  maxHealth: 50,
+  walkSpeed: 2.2,
+  fleeSpeed: 6.4,
+  fleeDurationMin: 8,
+  fleeDurationMax: 12,
+  gunshotHearRadius: 25,
+  explosionHearRadius: 40,
+  moneyMin: 10,
+  moneyMax: 25,
+  despawnDeadSec: 5,
+  activeRadius: INTEREST_RADIUS * 1.3,
+} as const;
+
+export const TRAFFIC = {
+  maxGlobal: 16,
+  cruiseSpeed: 12,
+  probeDist: 9,
+  stuckSec: 4,
+  activeRadius: INTEREST_RADIUS * 1.3,
+} as const;
+
+export const VEHICLE_DAMAGE = {
+  smokeRatio: 0.5,
+  burnRatio: 0.2,
+  burnDps: 8,
+  explosionRadius: 8,
+  explosionMaxDmg: 110,
+  wreckDespawnSec: 15,
+  ramMinSpeed: 7,
+  ramDamageFactor: 3.5,
+  crashMinSpeed: 12,
+  crashDamageFactor: 3.0,
 } as const;
 
 export const SKIN_COLORS = [

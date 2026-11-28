@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   RATE_LIMITS,
   TICK_RATE,
+  VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
 } from '../shared/config';
@@ -19,6 +20,7 @@ import type { CityLayout } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
 import type {
   ChatMessage,
+  CivilianRow,
   GameEvent,
   PlayerRow,
   PoliceRow,
@@ -43,14 +45,16 @@ import {
   switchWeapon,
   tickWeapon,
 } from '../shared/sim/combat';
-import type { Loadout } from '../shared/sim/combat';
+import type { Loadout, VehicleTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import type { CarState } from '../shared/sim/vehicle';
+import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import type { ProfileStore } from './persistence';
 import { PoliceManager } from './police';
+import { TrafficManager } from './traffic';
 
 export interface PlayerConnection {
   send(data: string): void;
@@ -88,6 +92,13 @@ export interface ServerVehicle {
   type: VehicleType;
   car: CarState;
   driverId: number | null;
+  hp: number;
+  maxHp: number;
+  wrecked: boolean;
+  wreckedAt: number;
+  explodeAt: number;
+  npcTraffic?: boolean;
+  spawnSpot?: { x: number; z: number; yaw: number; type: VehicleType };
 }
 
 function r2(value: number): number {
@@ -99,6 +110,8 @@ export class GameRoom {
   readonly players = new Map<number, ServerPlayer>();
   readonly vehicles = new Map<number, ServerVehicle>();
   readonly police = new PoliceManager();
+  readonly civilians = new CivilianManager();
+  readonly traffic = new TrafficManager();
   events: GameEvent[] = [];
   tickCount = 0;
 
@@ -111,6 +124,7 @@ export class GameRoom {
   private readonly vehicleHash = new SpatialHash<ServerVehicle>(32);
   private readonly nearbyPlayers: ServerPlayer[] = [];
   private readonly nearbyVehicles: ServerVehicle[] = [];
+  private readonly ramCooldowns = new Map<number, number>();
   private readonly now: () => number;
 
   constructor(
@@ -122,11 +136,18 @@ export class GameRoom {
     this.city = getCity();
     for (const spot of this.city.parking) {
       const id = this.nextVehicleId++;
+      const maxHp = VEHICLES[spot.type].maxHp;
       this.vehicles.set(id, {
         id,
         type: spot.type,
         car: createCarState(spot.x, spot.z, spot.yaw),
         driverId: null,
+        hp: maxHp,
+        maxHp,
+        wrecked: false,
+        wreckedAt: 0,
+        explodeAt: 0,
+        spawnSpot: { x: spot.x, z: spot.z, yaw: spot.yaw, type: spot.type },
       });
     }
   }
@@ -257,12 +278,18 @@ export class GameRoom {
 
     const car = player.vehicleId !== null ? this.vehicles.get(player.vehicleId) : undefined;
     if (car && car.driverId === player.id) {
-      stepVehicle(
+      if (car.wrecked) return;
+      const preSpeed = Math.abs(car.car.speed);
+      const collided = stepVehicle(
         car.car,
         { throttle: msg.throttle, steer: msg.steer, handbrake: msg.handbrake, dt: msg.dt },
         car.type,
         this.city.colliders,
       );
+      if (collided && preSpeed > VEHICLE_DAMAGE.crashMinSpeed) {
+        const dmg = (preSpeed - VEHICLE_DAMAGE.crashMinSpeed) * VEHICLE_DAMAGE.crashDamageFactor;
+        this.damageVehicle(car, dmg, player, now);
+      }
       player.move.x = car.car.x;
       player.move.z = car.car.z;
       player.move.y = 0;
@@ -322,7 +349,35 @@ export class GameRoom {
       });
     }
     this.police.appendShotTargets(targets);
-    const hit = castShot(origin, dir, spec.range, targets, this.city.colliders, player.id);
+    this.civilians.appendShotTargets(targets);
+    this.civilians.alertGunshot(origin.x, origin.z, now);
+
+    const vehicleTargets: VehicleTarget[] = [];
+    for (const v of this.vehicles.values()) {
+      if (v.wrecked) continue;
+      const vSpec = VEHICLES[v.type];
+      vehicleTargets.push({
+        id: v.id,
+        x: v.car.x,
+        z: v.car.z,
+        yaw: v.car.yaw,
+        width: vSpec.width,
+        height: vSpec.height,
+        length: vSpec.length,
+        alive: true,
+      });
+    }
+
+    const hit = castShot(
+      origin,
+      dir,
+      spec.range,
+      targets,
+      this.city.colliders,
+      player.id,
+      vehicleTargets,
+      player.vehicleId ?? 0,
+    );
     this.events.push({
       k: 'shot',
       id: player.id,
@@ -334,8 +389,22 @@ export class GameRoom {
       ey: r2(hit.y),
       ez: r2(hit.z),
     });
-    if (hit.kind === 'player') {
-      if (hit.targetId < 0) {
+    if (hit.kind === 'vehicle') {
+      const targetVehicle = this.vehicles.get(hit.targetId);
+      if (targetVehicle) {
+        this.damageVehicle(targetVehicle, spec.damage, player, now);
+      }
+    } else if (hit.kind === 'player') {
+      if (hit.targetId <= -CIVILIAN_ID_OFFSET) {
+        this.civilians.damageCivilian(
+          -hit.targetId - CIVILIAN_ID_OFFSET,
+          spec.damage,
+          player,
+          spec.index,
+          now,
+          this,
+        );
+      } else if (hit.targetId < 0) {
         this.addWanted(player, 1, false);
         this.police.damageCop(-hit.targetId, spec.damage, player, spec.index, now, this);
       } else {
@@ -350,7 +419,7 @@ export class GameRoom {
     }
   }
 
-  private addWanted(player: ServerPlayer, minStars: number, increment: boolean): void {
+  addWanted(player: ServerPlayer, minStars: number, increment: boolean): void {
     const next = increment
       ? Math.min(5, player.wanted + 1)
       : Math.max(player.wanted, minStars);
@@ -406,7 +475,8 @@ export class GameRoom {
     let best: ServerVehicle | null = null;
     let bestDist = Infinity;
     for (const vehicle of this.vehicles.values()) {
-      if (vehicle.driverId !== null) continue;
+      if (vehicle.wrecked) continue;
+      if (vehicle.driverId !== null && !vehicle.npcTraffic) continue;
       const d = dist2XZ(player.move.x, player.move.z, vehicle.car.x, vehicle.car.z);
       if (d < bestDist) {
         bestDist = d;
@@ -416,6 +486,24 @@ export class GameRoom {
     if (!best) return;
     const maxDist = PLAYER.enterVehicleDistance + 1.5;
     if (bestDist > maxDist * maxDist) return;
+
+    const now = this.now();
+    if (best.npcTraffic) {
+      best.npcTraffic = false;
+      this.traffic.onCarjacked(
+        best.id,
+        best.car.x,
+        best.car.z,
+        best.car.yaw,
+        player.move.x,
+        player.move.z,
+        now,
+        this,
+      );
+      if (this.civilians.anyNear(best.car.x, best.car.z, 25) || this.police.anyCopSees(player, this.city)) {
+        this.addWanted(player, 1, false);
+      }
+    }
 
     best.driverId = player.id;
     best.car.speed = 0;
@@ -510,6 +598,225 @@ export class GameRoom {
     }
 
     this.police.tick(dt, now, this);
+    this.civilians.tick(dt, now, this);
+    this.traffic.tick(dt, now, this);
+    this.tickVehicles(dt, now);
+    if (this.ramCooldowns.size > 64) {
+      for (const [key, until] of this.ramCooldowns) {
+        if (until <= now) this.ramCooldowns.delete(key);
+      }
+    }
+  }
+
+  private tickVehicles(dt: number, now: number): void {
+    const toRespawn: NonNullable<ServerVehicle['spawnSpot']>[] = [];
+    for (const [id, vehicle] of this.vehicles) {
+      if (vehicle.wrecked) {
+        if (now >= vehicle.wreckedAt + VEHICLE_DAMAGE.wreckDespawnSec) {
+          this.vehicles.delete(id);
+          if (vehicle.spawnSpot) toRespawn.push(vehicle.spawnSpot);
+        }
+        continue;
+      }
+
+      if (vehicle.explodeAt > 0 && now >= vehicle.explodeAt) {
+        this.explodeVehicle(vehicle, null, now);
+        continue;
+      }
+
+      if (vehicle.hp <= vehicle.maxHp * VEHICLE_DAMAGE.burnRatio) {
+        vehicle.hp = Math.max(0, vehicle.hp - VEHICLE_DAMAGE.burnDps * dt);
+        if (vehicle.hp <= 0) {
+          this.explodeVehicle(vehicle, null, now);
+          continue;
+        }
+      }
+
+      const absSpeed = Math.abs(vehicle.car.speed);
+      if (absSpeed > VEHICLE_DAMAGE.ramMinSpeed) {
+        this.checkVehicleRamming(vehicle, absSpeed, now);
+      }
+    }
+
+    for (const spot of toRespawn) {
+      let blocked = false;
+      for (const p of this.players.values()) {
+        if (dist2XZ(p.move.x, p.move.z, spot.x, spot.z) < 25) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        for (const v of this.vehicles.values()) {
+          if (dist2XZ(v.car.x, v.car.z, spot.x, spot.z) < 25) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) {
+        const id = this.allocateVehicleId();
+        const maxHp = VEHICLES[spot.type].maxHp;
+        this.vehicles.set(id, {
+          id,
+          type: spot.type,
+          car: createCarState(spot.x, spot.z, spot.yaw),
+          driverId: null,
+          hp: maxHp,
+          maxHp,
+          wrecked: false,
+          wreckedAt: 0,
+          explodeAt: 0,
+          spawnSpot: spot,
+        });
+      }
+    }
+  }
+
+  private checkVehicleRamming(vehicle: ServerVehicle, absSpeed: number, now: number): void {
+    const hitRadius = VEHICLES[vehicle.type].radius + PLAYER.radius;
+    const hitRadiusSq = hitRadius * hitRadius;
+    const dmg = (absSpeed - VEHICLE_DAMAGE.ramMinSpeed) * VEHICLE_DAMAGE.ramDamageFactor;
+    const driver =
+      vehicle.driverId !== null && vehicle.driverId > 0
+        ? this.players.get(vehicle.driverId) ?? null
+        : null;
+
+    for (const p of this.players.values()) {
+      if (p.dead || p.vehicleId !== null) continue;
+      if (dist2XZ(vehicle.car.x, vehicle.car.z, p.move.x, p.move.z) > hitRadiusSq) continue;
+      if ((this.ramCooldowns.get(p.id) ?? 0) > now) continue;
+      this.ramCooldowns.set(p.id, now + 0.5);
+      if (driver) {
+        this.addWanted(driver, 1, false);
+        this.damage(driver, p, dmg, 0);
+      } else {
+        this.damageFromCop(vehicle.driverId ?? -1, p, dmg, 0);
+      }
+    }
+
+    for (const cop of this.police.cops.values()) {
+      if (cop.dead || cop.vehicleId !== null) continue;
+      if (dist2XZ(vehicle.car.x, vehicle.car.z, cop.move.x, cop.move.z) > hitRadiusSq) continue;
+      const key = -cop.id;
+      if ((this.ramCooldowns.get(key) ?? 0) > now) continue;
+      this.ramCooldowns.set(key, now + 0.5);
+      if (driver) {
+        this.addWanted(driver, 1, false);
+        this.police.damageCop(cop.id, dmg, driver, 0, now, this);
+      }
+    }
+
+    for (const civ of this.civilians.civilians.values()) {
+      if (civ.dead) continue;
+      if (dist2XZ(vehicle.car.x, vehicle.car.z, civ.move.x, civ.move.z) > hitRadiusSq) continue;
+      const key = -(CIVILIAN_ID_OFFSET + civ.id);
+      if ((this.ramCooldowns.get(key) ?? 0) > now) continue;
+      this.ramCooldowns.set(key, now + 0.5);
+      this.civilians.damageCivilian(civ.id, dmg, driver, 0, now, this);
+    }
+  }
+
+  damageVehicle(
+    vehicle: ServerVehicle,
+    amount: number,
+    attacker: ServerPlayer | null,
+    now: number,
+  ): void {
+    if (vehicle.wrecked || amount <= 0) return;
+    vehicle.hp = Math.max(0, vehicle.hp - amount);
+    if (vehicle.hp <= 0) {
+      this.explodeVehicle(vehicle, attacker, now);
+    }
+  }
+
+  explodeVehicle(vehicle: ServerVehicle, attacker: ServerPlayer | null, now: number): void {
+    if (vehicle.wrecked) return;
+    vehicle.wrecked = true;
+    vehicle.wreckedAt = now;
+    vehicle.explodeAt = 0;
+    vehicle.hp = 0;
+    vehicle.car.speed = 0;
+    vehicle.npcTraffic = false;
+
+    const ex = vehicle.car.x;
+    const ez = vehicle.car.z;
+
+    if (vehicle.driverId !== null) {
+      if (vehicle.driverId > 0) {
+        const driver = this.players.get(vehicle.driverId);
+        if (driver) {
+          if (attacker && attacker.id !== driver.id) {
+            this.damage(attacker, driver, VEHICLE_DAMAGE.explosionMaxDmg, 0);
+          } else {
+            this.damageFromCop(-vehicle.id, driver, VEHICLE_DAMAGE.explosionMaxDmg, 0);
+          }
+        }
+      } else if (vehicle.driverId > -CIVILIAN_ID_OFFSET) {
+        const copId = -vehicle.driverId;
+        if (attacker) {
+          this.police.damageCop(copId, VEHICLE_DAMAGE.explosionMaxDmg, attacker, 0, now, this);
+        } else {
+          const cop = this.police.cops.get(copId);
+          if (cop) {
+            cop.dead = true;
+            cop.deadAt = now;
+            cop.vehicleId = null;
+          }
+        }
+      }
+      vehicle.driverId = null;
+    }
+
+    this.events.push({ k: 'explode', id: vehicle.id, x: r2(ex), y: 0.5, z: r2(ez) });
+    this.civilians.alertExplosion(ex, ez, now);
+
+    const radius = VEHICLE_DAMAGE.explosionRadius;
+    const radiusSq = radius * radius;
+
+    for (const p of this.players.values()) {
+      if (p.dead) continue;
+      const d2 = dist2XZ(ex, ez, p.move.x, p.move.z);
+      if (d2 > radiusSq) continue;
+      const dmg = VEHICLE_DAMAGE.explosionMaxDmg * (1 - Math.sqrt(d2) / radius);
+      if (dmg <= 0) continue;
+      if (attacker && attacker.id !== p.id) {
+        this.damage(attacker, p, dmg, 0);
+      } else {
+        this.damageFromCop(-vehicle.id, p, dmg, 0);
+      }
+    }
+
+    for (const cop of this.police.cops.values()) {
+      if (cop.dead) continue;
+      const d2 = dist2XZ(ex, ez, cop.move.x, cop.move.z);
+      if (d2 > radiusSq) continue;
+      const dmg = VEHICLE_DAMAGE.explosionMaxDmg * (1 - Math.sqrt(d2) / radius);
+      if (dmg > 0 && attacker) {
+        this.police.damageCop(cop.id, dmg, attacker, 0, now, this);
+      }
+    }
+
+    for (const civ of this.civilians.civilians.values()) {
+      if (civ.dead) continue;
+      const d2 = dist2XZ(ex, ez, civ.move.x, civ.move.z);
+      if (d2 > radiusSq) continue;
+      const dmg = VEHICLE_DAMAGE.explosionMaxDmg * (1 - Math.sqrt(d2) / radius);
+      if (dmg > 0) {
+        this.civilians.damageCivilian(civ.id, dmg, attacker, 0, now, this);
+      }
+    }
+
+    for (const other of this.vehicles.values()) {
+      if (other.id === vehicle.id || other.wrecked) continue;
+      const d2 = dist2XZ(ex, ez, other.car.x, other.car.z);
+      if (d2 > radiusSq) continue;
+      const dmg = VEHICLE_DAMAGE.explosionMaxDmg * (1 - Math.sqrt(d2) / radius);
+      other.hp = Math.max(0, other.hp - dmg);
+      if (other.hp <= 0 && other.explodeAt === 0) {
+        other.explodeAt = now + 0.2;
+      }
+    }
   }
 
   clearEvents(): void {
@@ -595,6 +902,7 @@ export class GameRoom {
     const vehicles = this.vehicleHash.query(px, pz, INTEREST_RADIUS, this.nearbyVehicles);
     for (const vehicle of vehicles) {
       if (dist2XZ(px, pz, vehicle.car.x, vehicle.car.z) > INTEREST_RADIUS_SQ) continue;
+      const hpPct = vehicle.wrecked ? 0 : Math.max(1, Math.round((vehicle.hp / vehicle.maxHp) * 100));
       vrows.push([
         vehicle.id,
         VEHICLES[vehicle.type].index,
@@ -604,6 +912,7 @@ export class GameRoom {
         r2(vehicle.car.yaw),
         r2(vehicle.car.speed),
         vehicle.driverId ?? 0,
+        hpPct,
       ]);
     }
 
@@ -635,9 +944,18 @@ export class GameRoom {
     };
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);
-    return police.length > 0
-      ? { t: 'snap', tick: this.tickCount, self, p: rows, v: vrows, police, ev: this.events }
-      : { t: 'snap', tick: this.tickCount, self, p: rows, v: vrows, ev: this.events };
+    const civilians: CivilianRow[] = this.civilians.rowsFor(px, pz);
+    const snap: SnapshotMessage = {
+      t: 'snap',
+      tick: this.tickCount,
+      self,
+      p: rows,
+      v: vrows,
+      ev: this.events,
+    };
+    if (police.length > 0) snap.police = police;
+    if (civilians.length > 0) snap.civilians = civilians;
+    return snap;
   }
 
   private flagsFor(player: ServerPlayer, now: number): number {

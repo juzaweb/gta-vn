@@ -2,7 +2,7 @@
 
 - [x] Build GTA-inspired 3D web MMO sandbox (Vite + TS + Node) — docs/plans/2026-11-28-gta-vn-plan.md
 - [x] Hệ thống Truy nã & Cảnh sát AI (Wanted Level 1–5 sao) — docs/plans/2026-11-28-wanted-police-plan.md
-- [ ] Thành phố Sống động & Hư hại Xe (NPC giao thông, dân thường, nổ xe) — docs/plans/2026-11-28-living-city-vehicle-damage-plan.md
+- [x] Thành phố Sống động & Hư hại Xe (NPC giao thông, dân thường, nổ xe) — docs/plans/2026-11-28-living-city-vehicle-damage-plan.md
 - [ ] Vòng lặp Kinh tế, Cửa hàng & Phi vụ (Ammu-Nation, Pay 'n' Spray, Cướp tiệm & Giao hàng) — docs/plans/2026-11-28-economy-shops-missions-plan.md
 - [ ] Sự kiện Thế giới mở (Freemode Events: Xe bọc thép, Đua checkpoint, Chiếm vùng) — docs/plans/2026-11-28-freemode-events-plan.md
 - [ ] Chu kỳ Ngày/Đêm, Thời tiết & Đèn thành phố (24h cycle, mưa, sương mù, đèn pha) — docs/plans/2026-11-28-day-night-weather-plan.md

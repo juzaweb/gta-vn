@@ -183,6 +183,43 @@ describe('combat', () => {
     expect(spread.x).toBeCloseTo(base.x, 5);
     expect(spread.z).toBeCloseTo(base.z, 5);
   });
+
+  it('hits a rotated vehicle bounding box and ignores the shooter vehicle', () => {
+    const vehicle = {
+      id: 42,
+      x: 0,
+      z: -10,
+      yaw: Math.PI / 2,
+      width: 2,
+      height: 1.5,
+      length: 4.5,
+      alive: true,
+    };
+    const hit = castShot(
+      { x: 0, y: 1.0, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      50,
+      [],
+      [],
+      -1,
+      [vehicle],
+    );
+    expect(hit.kind).toBe('vehicle');
+    expect(hit.targetId).toBe(42);
+    expect(hit.t).toBeCloseTo(9, 1);
+
+    const ignored = castShot(
+      { x: 0, y: 1.0, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      50,
+      [],
+      [],
+      -1,
+      [vehicle],
+      42,
+    );
+    expect(ignored.kind).toBe('none');
+  });
 });
 
 describe('weapon loadout', () => {

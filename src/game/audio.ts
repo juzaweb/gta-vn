@@ -147,6 +147,17 @@ export class GameAudio {
     this.tone(120, 200, 0.12, 0.1, 'square');
   }
 
+  explosion(volume = 1): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(0.75, 360, 0.7, volume * 0.85, 'lowpass');
+    this.tone(110, 28, 0.55, volume * 0.42, 'sawtooth');
+  }
+
+  crash(volume = 0.5): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(0.18, 520, 1.0, volume * 0.45, 'lowpass');
+  }
+
   engine(speed: number, maxSpeed: number, active: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.engineOsc || !this.engineGain || !this.engineFilter) return;

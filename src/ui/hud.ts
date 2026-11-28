@@ -13,6 +13,7 @@ export interface HudState {
   deaths: number;
   fps: number;
   inVehicle: boolean;
+  vehicleHp: number;
   wanted: number;
   evading: boolean;
 }
@@ -46,6 +47,10 @@ const TEMPLATE = /* html */ `
       <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
     </div>
     <div class="hud-bottom-right">
+      <div class="hud-vehicle-hp" data-el="vehicle-hp-box">
+        <div class="hud-vehicle-label">Độ bền xe <span data-el="vehicle-hp-text">100%</span></div>
+        <div class="hud-vehicle-bar"><div class="hud-vehicle-fill" data-el="vehicle-hp-fill"></div></div>
+      </div>
       <div class="hud-weapon" data-el="weapon">Súng lục</div>
       <div class="hud-ammo"><span data-el="mag">12</span><span class="sep">/</span><span data-el="reserve">48</span></div>
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
@@ -103,6 +108,8 @@ export class Hud {
   private readonly scoreBody: HTMLElement;
   private readonly damageEl: HTMLElement;
   private readonly hitmarkerEl: HTMLElement;
+  private readonly vehicleHpFill: HTMLElement;
+  private readonly vehicleHpText: HTMLElement;
   private hitmarkerTimer = 0;
 
   constructor(container: HTMLElement) {
@@ -138,6 +145,8 @@ export class Hud {
     this.scoreBody = el(hud, 'scorebody');
     this.damageEl = el(hud, 'damage');
     this.hitmarkerEl = el(hud, 'hitmarker');
+    this.vehicleHpFill = el(hud, 'vehicle-hp-fill');
+    this.vehicleHpText = el(hud, 'vehicle-hp-text');
     const minimap = hud.querySelector('[data-el="minimap"]');
     if (!(minimap instanceof HTMLCanvasElement)) throw new Error('Thiếu minimap');
     this.minimapCanvas = minimap;
@@ -167,6 +176,12 @@ export class Hud {
       this.deathCountdown.textContent = `Hồi sinh sau ${Math.max(0, state.respawnIn).toFixed(1)} giây`;
     }
     this.root.classList.toggle('in-vehicle', state.inVehicle);
+    if (state.inVehicle) {
+      const vhp = Math.max(0, Math.min(100, Math.round(state.vehicleHp)));
+      this.vehicleHpFill.style.width = `${vhp}%`;
+      this.vehicleHpFill.dataset.level = vhp > 50 ? 'high' : vhp > 20 ? 'mid' : 'low';
+      this.vehicleHpText.textContent = `${vhp}%`;
+    }
     this.wantedEl.classList.toggle('visible', state.wanted > 0);
     this.wantedEl.classList.toggle('evading', state.wanted > 0 && state.evading);
     for (let i = 0; i < this.wantedStars.length; i++) {

@@ -48,6 +48,7 @@ interface RemotePlayer {
 interface VehicleEntry {
   visual: CarVisual;
   lastSeen: number;
+  fxTimer: number;
 }
 
 export class Game {
@@ -68,6 +69,7 @@ export class Game {
   private timeline = new SnapshotTimeline();
   private readonly remotes = new Map<number, RemotePlayer>();
   private readonly policeVisuals = new Map<number, RemotePlayer>();
+  private readonly civilianVisuals = new Map<number, RemotePlayer>();
   private readonly vehicleVisuals = new Map<number, VehicleEntry>();
   private roster = new Map<number, RosterEntry>();
 
@@ -287,6 +289,7 @@ export class Game {
     this.effects.update(dt);
     this.syncRemotes(dt, nowMs);
     this.syncPolice(dt, nowMs);
+    this.syncCivilians(dt, nowMs);
     this.syncVehicles(dt, nowMs);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
@@ -428,26 +431,45 @@ export class Game {
       if (!entry) {
         const visual = new CarVisual(VEHICLE_BY_INDEX[pose.type] ?? 'sedan', id);
         this.sceneBundle.scene.add(visual.group);
-        entry = { visual, lastSeen: nowMs };
+        entry = { visual, lastSeen: nowMs, fxTimer: 0 };
         this.vehicleVisuals.set(id, entry);
       }
       entry.lastSeen = nowMs;
-      if (id === selfVehicle) continue;
+      entry.visual.setWrecked(pose.hp === 0);
 
-      entry.visual.group.position.set(pose.x, 0, pose.z);
-      entry.visual.group.rotation.y = pose.yaw;
-      entry.visual.update(dt, pose.speed, pose.type === 3 && pose.driverId !== 0);
+      let vx = pose.x;
+      let vz = pose.z;
+      if (id === selfVehicle) {
+        vx = this.visual.x;
+        vz = this.visual.z;
+      } else {
+        entry.visual.group.position.set(pose.x, 0, pose.z);
+        entry.visual.group.rotation.y = pose.yaw;
+        entry.visual.update(dt, pose.speed, pose.type === 3 && pose.driverId !== 0 && pose.hp > 0);
+      }
+
+      if (pose.hp > 0 && pose.hp <= 50) {
+        entry.fxTimer += dt;
+        if (entry.fxTimer >= 0.12) {
+          entry.fxTimer = 0;
+          this.effects.smoke(vx, 0.9, vz);
+          if (pose.hp <= 20) {
+            this.effects.flame(vx, 0.95, vz);
+          }
+        }
+      }
     }
 
     if (selfVehicle !== 0) {
       const entry = this.vehicleVisuals.get(selfVehicle);
       if (entry) {
+        const selfVehHp = latest.vehicles.get(selfVehicle)?.[8] ?? 100;
         entry.visual.group.position.set(this.visual.x, 0, this.visual.z);
         entry.visual.group.rotation.y = this.carYawVisual;
         entry.visual.update(
           dt,
           this.predictor.car?.speed ?? 0,
-          this.predictor.carType === 'police',
+          this.predictor.carType === 'police' && selfVehHp > 0,
         );
       }
     }
@@ -504,6 +526,45 @@ export class Game {
       if (!seen.has(id) && nowMs - cop.lastSeen > 1200) {
         cop.humanoid.dispose();
         this.policeVisuals.delete(id);
+      }
+    }
+  }
+
+  private syncCivilians(dt: number, nowMs: number): void {
+    const latest = this.timeline.latest;
+    if (!latest) return;
+    const seen = new Set<number>();
+
+    for (const id of latest.civilians.keys()) {
+      seen.add(id);
+      const pose = this.timeline.sampleCivilian(id);
+      if (!pose) continue;
+
+      let civ = this.civilianVisuals.get(id);
+      if (!civ) {
+        const humanoid = new Humanoid(pose.skin);
+        humanoid.setNameVisible(false);
+        this.sceneBundle.scene.add(humanoid.group);
+        civ = { humanoid, lastSeen: nowMs };
+        this.civilianVisuals.set(id, civ);
+      }
+
+      civ.lastSeen = nowMs;
+      civ.humanoid.group.position.set(pose.x, 0, pose.z);
+      civ.humanoid.group.rotation.y = pose.yaw;
+      civ.humanoid.setDead((pose.flags & PLAYER_FLAG.dead) !== 0);
+      civ.humanoid.update(
+        dt,
+        (pose.flags & PLAYER_FLAG.moving) !== 0,
+        (pose.flags & PLAYER_FLAG.sprinting) !== 0,
+        false,
+      );
+    }
+
+    for (const [id, civ] of this.civilianVisuals) {
+      if (!seen.has(id) && nowMs - civ.lastSeen > 1200) {
+        civ.humanoid.dispose();
+        this.civilianVisuals.delete(id);
       }
     }
   }
@@ -589,10 +650,13 @@ export class Game {
     }
 
     const spec = WEAPONS[WEAPON_BY_INDEX[self?.weapon ?? 0] ?? 'pistol'];
+    const inVehicleId = self?.inVehicle ?? 0;
+    const vehicleHp =
+      inVehicleId !== 0 ? (this.timeline.latest?.vehicles.get(inVehicleId)?.[8] ?? 100) : 100;
     this.hud.update({
       hp: self?.hp ?? 100,
       money: self?.money ?? 0,
-      weaponLabel: (self?.inVehicle ?? 0) !== 0 ? 'Trong xe' : spec.label,
+      weaponLabel: inVehicleId !== 0 ? 'Trong xe' : spec.label,
       mag: self?.mag ?? 0,
       reserve: self?.reserve ?? 0,
       reloading: (self?.reloadIn ?? 0) > 0,
@@ -603,7 +667,8 @@ export class Game {
       kills: self?.kills ?? 0,
       deaths: self?.deaths ?? 0,
       fps: this.fps,
-      inVehicle: (self?.inVehicle ?? 0) !== 0,
+      inVehicle: inVehicleId !== 0,
+      vehicleHp,
       wanted: self?.wanted ?? 0,
       evading: self?.evading ?? false,
     });
@@ -705,6 +770,14 @@ export class Game {
           }
           break;
         }
+        case 'explode': {
+          this.effects.explode(event.x, event.y, event.z);
+          const distance = Math.hypot(event.x - this.visual.x, event.z - this.visual.z);
+          if (distance < 110) {
+            this.audio.explosion(Math.max(0.1, 1 - distance / 110));
+          }
+          break;
+        }
         case 'enter':
         case 'exit':
           break;
@@ -718,7 +791,12 @@ export class Game {
     if (id === this.selfId) {
       return new THREE.Vector3(this.visual.x, this.visual.y + 1.15, this.visual.z);
     }
-    const target = id < 0 ? this.policeVisuals.get(-id) : this.remotes.get(id);
+    const target =
+      id <= -10000
+        ? this.civilianVisuals.get(-id - 10000)
+        : id < 0
+          ? this.policeVisuals.get(-id)
+          : this.remotes.get(id);
     if (!target) return null;
     return new THREE.Vector3(
       target.humanoid.group.position.x,
@@ -728,6 +806,7 @@ export class Game {
   }
 
   private nameOf(id: number): string {
+    if (id <= -10000) return 'Dân thường';
     if (id < 0) return 'Cảnh sát';
     if (id === this.selfId) return this.playerName;
     return this.roster.get(id)?.name ?? `#${id}`;
@@ -751,6 +830,11 @@ export class Game {
     this.policeVisuals.clear();
   }
 
+  private clearCivilians(): void {
+    for (const civ of this.civilianVisuals.values()) civ.humanoid.dispose();
+    this.civilianVisuals.clear();
+  }
+
   private clearVehicles(): void {
     for (const entry of this.vehicleVisuals.values()) entry.visual.dispose();
     this.vehicleVisuals.clear();
@@ -761,6 +845,7 @@ export class Game {
     cancelAnimationFrame(this.rafId);
     this.clearRemotes();
     this.clearPolice();
+    this.clearCivilians();
     this.clearVehicles();
     this.avatar?.dispose();
     this.input.dispose();

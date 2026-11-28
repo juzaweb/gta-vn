@@ -69,6 +69,20 @@ export class Effects {
     this.glow(x, y, z, blood ? 0xc21f1f : 0xffb46b, blood ? 0.7 : 0.45, blood ? 0.28 : 0.16);
   }
 
+  smoke(x: number, y: number, z: number): void {
+    this.glow(x, y, z, 0x3b3f46, 0.95, 0.55, THREE.NormalBlending);
+  }
+
+  flame(x: number, y: number, z: number): void {
+    this.glow(x, y, z, 0xff6b1a, 0.85, 0.24);
+  }
+
+  explode(x: number, y: number, z: number): void {
+    this.glow(x, y + 0.6, z, 0xfff0a0, 2.4, 0.26);
+    this.glow(x, y + 0.9, z, 0xff6e1a, 4.2, 0.48);
+    this.glow(x, y + 1.4, z, 0x2d3036, 5.2, 0.95, THREE.NormalBlending);
+  }
+
   private glow(
     x: number,
     y: number,
@@ -76,13 +90,14 @@ export class Effects {
     color: number,
     scale: number,
     duration: number,
+    blending: THREE.Blending = THREE.AdditiveBlending,
   ): void {
     const material = new THREE.SpriteMaterial({
       map: this.glowTexture,
       color,
       transparent: true,
       opacity: 1,
-      blending: THREE.AdditiveBlending,
+      blending,
       depthWrite: false,
     });
     const sprite = new THREE.Sprite(material);
