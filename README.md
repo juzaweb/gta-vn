@@ -53,6 +53,7 @@ For public hosting, put the server behind a reverse proxy that upgrades `/ws` (w
 | `Shift` | Sprint |
 | `Space` | Jump (on foot) / handbrake (in vehicle) |
 | `F` | Enter or exit the nearest vehicle |
+| `L` | Toggle vehicle headlights (auto-on at night) |
 | Left mouse | Shoot (pistol is semi-auto, SMG is automatic) |
 | `R` | Reload |
 | `1` / `2` | Pistol / SMG |
@@ -84,6 +85,7 @@ tests/             unit + WebSocket integration tests
 ```
 
 - Server tick: 20 Hz snapshots; clients send inputs at 30 Hz with client-side prediction and reconciliation. Remote entities are interpolated with a 100 ms buffer.
+- The server owns a synced 24h world clock (12 real minutes per day) and dynamic weather (`clear`, `rain`, `fog`), rerolled every 3–5 minutes. Clients blend sky colors, sun/hemisphere light, fog, lit windows, street lamps, rain particles, and car headlights from the same state.
 - Movement, vehicles, and hitscan combat run the same `shared/sim` code on both sides. The server is authoritative for position, ammo, damage, and spawns.
 - Interest management: each client only receives entities within 120 m.
 - Guests get a random token in `localStorage`; name, money, skin, and position are saved to SQLite (autosave every 30 s and on disconnect).

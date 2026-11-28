@@ -9,6 +9,8 @@ export interface CityRender {
   treeLeaves: THREE.InstancedMesh;
   mapCanvas: HTMLCanvasElement;
   texture: THREE.CanvasTexture;
+  /** 0 = full day, 1 = deep night. Lights up windows and street lamps. */
+  setNight(nightFactor: number): void;
 }
 
 export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasElement {
@@ -137,6 +139,104 @@ function createWindowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+function createWindowEmissiveTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D không khả dụng');
+
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 128, 128);
+
+  const cell = 32;
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      const lit = (row * 3 + col * 5) % 11 === 0;
+      if (!lit) continue;
+      const x = col * cell + 7;
+      const y = row * cell + 9;
+      const gradient = ctx.createLinearGradient(x, y, x, y + 14);
+      gradient.addColorStop(0, '#fff0c4');
+      gradient.addColorStop(1, '#e7a452');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(x, y, 18, 14);
+      ctx.fillStyle = 'rgba(255, 240, 200, 0.55)';
+      ctx.fillRect(x, y, 18, 3);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function addStreetLamps(
+  layout: CityLayout,
+  scene: THREE.Scene,
+): { headMaterial: THREE.MeshStandardMaterial } {
+  const half = layout.size / 2;
+  const offset = layout.roadWidth / 2 + 1.4;
+  const positions: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i <= layout.blocksX; i++) {
+    for (let j = 0; j <= layout.blocksZ; j++) {
+      const cx = -half + i * layout.pitch;
+      const cz = -half + j * layout.pitch;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const x = cx + sx * offset;
+          const z = cz + sz * offset;
+          if (Math.abs(x) > half - 3 || Math.abs(z) > half - 3) continue;
+          positions.push({ x, z });
+        }
+      }
+    }
+  }
+  if (positions.length === 0) {
+    return { headMaterial: new THREE.MeshStandardMaterial() };
+  }
+
+  const poleGeometry = new THREE.CylinderGeometry(0.1, 0.15, 4.9, 6);
+  const poleMaterial = new THREE.MeshStandardMaterial({
+    color: 0x2b3037,
+    roughness: 0.72,
+    metalness: 0.25,
+  });
+  const headGeometry = new THREE.BoxGeometry(0.66, 0.18, 0.32);
+  const headMaterial = new THREE.MeshStandardMaterial({
+    color: 0x34383f,
+    emissive: 0xffd9a0,
+    emissiveIntensity: 0,
+    roughness: 0.4,
+  });
+
+  const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, positions.length);
+  const heads = new THREE.InstancedMesh(headGeometry, headMaterial, positions.length);
+  poles.castShadow = true;
+  poles.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  positions.forEach((spot, index) => {
+    dummy.position.set(spot.x, 2.45, spot.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    poles.setMatrixAt(index, dummy.matrix);
+
+    dummy.position.set(spot.x, 4.92, spot.z);
+    dummy.updateMatrix();
+    heads.setMatrixAt(index, dummy.matrix);
+  });
+  poles.instanceMatrix.needsUpdate = true;
+  heads.instanceMatrix.needsUpdate = true;
+  scene.add(poles, heads);
+
+  return { headMaterial };
+}
+
 function scaleBoxUV(
   geometry: THREE.BoxGeometry,
   width: number,
@@ -168,16 +268,24 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
 
   const groundGeometry = new THREE.PlaneGeometry(layout.size, layout.size);
   groundGeometry.rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(
-    groundGeometry,
-    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.96, metalness: 0 }),
-  );
+  const groundMaterial = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.96,
+    metalness: 0,
+    emissive: 0x3d4f6b,
+    emissiveIntensity: 0,
+  });
+  const ground = new THREE.Mesh(groundGeometry, groundMaterial);
   ground.receiveShadow = true;
   scene.add(ground);
 
   const windowTexture = createWindowTexture();
+  const windowEmissive = createWindowEmissiveTexture();
   const buildingMaterial = new THREE.MeshStandardMaterial({
     map: windowTexture,
+    emissiveMap: windowEmissive,
+    emissive: 0xffdca8,
+    emissiveIntensity: 0,
     vertexColors: true,
     roughness: 0.86,
     metalness: 0.04,
@@ -250,8 +358,22 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
   scene.add(treeTrunks, treeLeaves);
 
   addPoiMarkers(layout.pois, scene);
+  const lamps = addStreetLamps(layout, scene);
 
-  return { ground, buildings, treeTrunks, treeLeaves, mapCanvas, texture };
+  return {
+    ground,
+    buildings,
+    treeTrunks,
+    treeLeaves,
+    mapCanvas,
+    texture,
+    setNight(nightFactor: number) {
+      const night = Math.max(0, Math.min(1, nightFactor));
+      buildingMaterial.emissiveIntensity = night * 0.85;
+      groundMaterial.emissiveIntensity = night * 0.6;
+      lamps.headMaterial.emissiveIntensity = night * 2.8;
+    },
+  };
 }
 
 const POI_COLORS: Record<PoiPoint['kind'], number> = {

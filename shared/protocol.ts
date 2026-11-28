@@ -1,4 +1,5 @@
 import { CHAT_MAX_LENGTH, WEAPON_ORDER } from './config';
+import type { WeatherKind } from './config';
 
 export interface InputMessage {
   t: 'input';
@@ -14,6 +15,8 @@ export interface InputMessage {
   steer: number;
   handbrake: boolean;
   weapon: number;
+  /** Headlights requested by the driver (the client also auto-enables them at night). */
+  lights: boolean;
 }
 
 export interface JoinMessage {
@@ -82,7 +85,20 @@ export type PlayerRow = [
   number,
   number,
 ];
-export type VehicleRow = [number, number, number, number, number, number, number, number, number, number];
+/** `[id, type, x, y, z, yaw, speed, driverId, hpPct, colorSeed, lights]` */
+export type VehicleRow = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
 export type PoliceRow = [number, number, number, number, number, number, number, number];
 export type CivilianRow = [number, number, number, number, number, number];
 
@@ -163,6 +179,10 @@ export interface SnapshotMessage {
   civilians?: CivilianRow[];
   event?: FreemodeEventState;
   ev: GameEvent[];
+  /** World clock (0..1) so every client renders the same sky. */
+  wt?: number;
+  /** Current synced weather. */
+  wx?: WeatherKind;
 }
 
 export interface RosterEntry {
@@ -188,6 +208,8 @@ export interface WelcomeMessage {
   };
   profile: { name: string; money: number; skin: number };
   spawn: { x: number; z: number; yaw: number };
+  worldTime: number;
+  weather: WeatherKind;
   roster: RosterEntry[];
 }
 
@@ -286,7 +308,8 @@ export function parseClientMessage(raw: string): ParseResult {
         !inRange(msg.throttle, -1, 1) ||
         !inRange(msg.steer, -1, 1) ||
         !isBool(msg.handbrake) ||
-        !isInt(msg.weapon)
+        !isInt(msg.weapon) ||
+        !isBool(msg.lights)
       ) {
         return { ok: false, error: 'invalid-input' };
       }
@@ -306,6 +329,7 @@ export function parseClientMessage(raw: string): ParseResult {
           steer: msg.steer,
           handbrake: msg.handbrake,
           weapon: msg.weapon >= 0 && msg.weapon < WEAPON_ORDER.length ? msg.weapon : 0,
+          lights: msg.lights,
         },
       };
     }

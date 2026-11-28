@@ -6,13 +6,22 @@ import {
   PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
+  TIME_CYCLE,
   VEHICLES,
   VEHICLE_BY_INDEX,
   WEAPONS,
   WEAPON_BY_INDEX,
 } from '../../shared/config';
+import type { WeatherKind } from '../../shared/config';
 import { angleLerp, damp } from '../../shared/math';
 import type { Aabb } from '../../shared/math';
+import {
+  advanceWorldTime,
+  formatWorldTime,
+  nightFactor,
+  weatherIcon,
+  weatherLabel,
+} from '../../shared/worldTime';
 import type {
   ChatMessage,
   ErrorMessage,
@@ -94,6 +103,11 @@ export class Game {
   private nextShotAt = 0;
   private carYawVisual = 0;
   private wasDead = false;
+  private worldTime = TIME_CYCLE.startTime;
+  private weather: WeatherKind = TIME_CYCLE.startWeather;
+  private lastWeather: WeatherKind = TIME_CYCLE.startWeather;
+  private headlightOverride: boolean | null = null;
+  private thunderTimer = 0;
   private frames = 0;
   private fpsTimer = 0;
   private fps = 60;
@@ -154,6 +168,11 @@ export class Game {
     this.accumulator = 0;
     this.nextShotAt = 0;
     this.wasDead = false;
+    this.worldTime = welcome.worldTime;
+    this.weather = welcome.weather;
+    this.lastWeather = welcome.weather;
+    this.headlightOverride = null;
+    this.thunderTimer = 6;
 
     this.chat.addSystem(`Chào mừng ${welcome.profile.name} đến với GTA-VN.`);
     this.hud.setStatus('Trực tuyến', 'ok');
@@ -184,6 +203,8 @@ export class Game {
   handleSnapshot(snapshot: SnapshotMessage): void {
     const view = this.timeline.push(snapshot);
     this.selfSnapshot = snapshot.self;
+    if (snapshot.wt !== undefined) this.worldTime = snapshot.wt;
+    if (snapshot.wx) this.syncWeather(snapshot.wx);
     const prevEvent = this.freemodeEvent;
     this.freemodeEvent = snapshot.event ?? null;
     if (this.freemodeEvent) {
@@ -279,6 +300,7 @@ export class Game {
       this.input.consumeVehicle();
       this.input.consumeReload();
       this.input.consumeInteract();
+      this.input.consumeLights();
       this.input.takeWeapon();
       this.input.consumeClick();
     }
@@ -302,6 +324,14 @@ export class Game {
 
     this.camera.update(this.sceneBundle.camera, this.visual, dt, this.colliders, inVehicle);
     this.sceneBundle.followPlayer(this.visual.x, this.visual.z);
+
+    this.worldTime = advanceWorldTime(this.worldTime, dt);
+    const night = nightFactor(this.worldTime);
+    this.sceneBundle.setEnvironment(this.worldTime, this.weather, dt);
+    this.cityRender?.setNight(night);
+    this.effects.setRain(this.weather === 'rain');
+    this.audio.rain(this.weather === 'rain');
+    this.updateThunder(dt);
 
     if (this.avatar && self) {
       const visible = !self.dead && self.inVehicle === 0;
@@ -358,11 +388,12 @@ export class Game {
       this.effects.setEventBeacon(null);
     }
 
-    this.effects.update(dt);
+    this.effects.update(dt, { x: this.visual.x, z: this.visual.z });
     this.syncRemotes(dt, nowMs);
     this.syncPolice(dt, nowMs);
     this.syncCivilians(dt, nowMs);
     this.syncVehicles(dt, nowMs);
+    if ((self?.inVehicle ?? 0) === 0) this.sceneBundle.setHeadlights(null);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
     this.audio.engine(carSpeed, VEHICLES[this.predictor.carType].maxSpeed, inVehicle);
@@ -406,6 +437,7 @@ export class Game {
       steer: inVehicle ? -strafe : 0,
       handbrake: inVehicle && this.input.isKeyDown('Space'),
       weapon: nextWeapon,
+      lights: this.headlightsOn(),
     };
 
     this.predictor.step(message, this.colliders);
@@ -418,7 +450,9 @@ export class Game {
       this.audio.reload();
     }
     if (this.input.consumeVehicle()) {
-      this.net.sendVehicle(self.inVehicle !== 0 ? 'exit' : 'enter');
+      const entering = self.inVehicle === 0;
+      if (entering) this.headlightOverride = null;
+      this.net.sendVehicle(entering ? 'enter' : 'exit');
       this.audio.vehicleEnter();
     }
     if (this.input.consumeInteract()) {
@@ -428,6 +462,13 @@ export class Game {
       } else {
         this.net.sendInteract();
       }
+    }
+    if (this.input.consumeLights()) {
+      this.headlightOverride = !this.headlightsOn();
+      this.hud.showToast(
+        this.headlightOverride ? 'Đèn pha: Bật' : 'Đèn pha: Tắt',
+        'ok',
+      );
     }
     this.updateFiring(nowMs, self);
   }
@@ -523,6 +564,7 @@ export class Game {
       entry.lastSeen = nowMs;
       entry.visual.setColorSeed(pose.colorSeed);
       entry.visual.setWrecked(pose.hp === 0);
+      entry.visual.setHeadlights(pose.lights === 1);
 
       let vx = pose.x;
       let vz = pose.z;
@@ -558,6 +600,18 @@ export class Game {
           this.predictor.car?.speed ?? 0,
           this.predictor.carType === 'police' && selfVehHp > 0,
         );
+        const headlights = this.headlightsOn() && selfVehHp > 0;
+        entry.visual.setHeadlights(headlights);
+        if (headlights) {
+          this.sceneBundle.setHeadlights({
+            x: this.visual.x,
+            y: 0,
+            z: this.visual.z,
+            yaw: this.carYawVisual,
+          });
+        } else {
+          this.sceneBundle.setHeadlights(null);
+        }
       }
     }
 
@@ -653,6 +707,32 @@ export class Game {
         civ.humanoid.dispose();
         this.civilianVisuals.delete(id);
       }
+    }
+  }
+
+  private headlightsOn(): boolean {
+    return this.headlightOverride ?? nightFactor(this.worldTime) > 0.5;
+  }
+
+  private syncWeather(weather: WeatherKind): void {
+    if (weather === this.weather) return;
+    this.weather = weather;
+    this.hud.showToast(`Thời tiết: ${weatherLabel(weather)}`, 'ok');
+    if (weather === 'rain') {
+      this.audio.thunder();
+      this.thunderTimer = 8 + Math.random() * 14;
+    }
+  }
+
+  private updateThunder(dt: number): void {
+    if (this.weather !== 'rain') {
+      this.thunderTimer = Math.max(this.thunderTimer, 6);
+      return;
+    }
+    this.thunderTimer -= dt;
+    if (this.thunderTimer <= 0) {
+      this.audio.thunder();
+      this.thunderTimer = 10 + Math.random() * 18;
     }
   }
 
@@ -790,6 +870,9 @@ export class Game {
         ? Math.hypot(this.freemodeEvent.x - this.visual.x, this.freemodeEvent.z - this.visual.z)
         : undefined,
       interactPrompt,
+      clock: formatWorldTime(this.worldTime),
+      weatherLabel: weatherLabel(this.weather),
+      weatherIcon: weatherIcon(this.weather),
     });
   }
 

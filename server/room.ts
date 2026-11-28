@@ -12,11 +12,12 @@ import {
   RATE_LIMITS,
   SHOP_PRICES,
   TICK_RATE,
+  TIME_CYCLE,
   VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
 } from '../shared/config';
-import type { VehicleType } from '../shared/config';
+import type { VehicleType, WeatherKind } from '../shared/config';
 import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
 import type { CityLayout, PoiKind, PoiPoint } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
@@ -55,6 +56,7 @@ import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import type { CarState } from '../shared/sim/vehicle';
+import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../shared/worldTime';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { FreemodeEventManager } from './events';
 import { MissionManager } from './missions';
@@ -94,6 +96,7 @@ export interface ServerPlayer {
   evading: boolean;
   sprayCooldownUntil: number;
   sprayStopTime: number;
+  lights: boolean;
 }
 
 export interface ServerVehicle {
@@ -116,6 +119,10 @@ function r2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+function r4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
 export class GameRoom {
   readonly city: CityLayout;
   readonly players = new Map<number, ServerPlayer>();
@@ -127,12 +134,16 @@ export class GameRoom {
   readonly freemodeEvents = new FreemodeEventManager();
   events: GameEvent[] = [];
   tickCount = 0;
+  worldTime = TIME_CYCLE.startTime;
+  weather: WeatherKind = TIME_CYCLE.startWeather;
 
   private nextPlayerId = 1;
   private nextVehicleId = 1;
   private spawnCursor = 0;
   private hashTick = -1;
   private lastTickAt: number;
+  private weatherUntil: number;
+  private readonly random: () => number;
   private readonly playerHash = new SpatialHash<ServerPlayer>(32);
   private readonly vehicleHash = new SpatialHash<ServerVehicle>(32);
   private readonly nearbyPlayers: ServerPlayer[] = [];
@@ -143,9 +154,12 @@ export class GameRoom {
   constructor(
     private readonly profiles: ProfileStore,
     now: () => number = () => Date.now() / 1000,
+    random: () => number = Math.random,
   ) {
     this.now = now;
+    this.random = random;
     this.lastTickAt = now();
+    this.weatherUntil = this.lastTickAt + weatherDuration(random);
     this.city = getCity();
     for (const spot of this.city.parking) {
       const id = this.nextVehicleId++;
@@ -226,6 +240,7 @@ export class GameRoom {
       evading: false,
       sprayCooldownUntil: 0,
       sprayStopTime: 0,
+      lights: false,
     };
 
     this.players.set(player.id, player);
@@ -272,6 +287,7 @@ export class GameRoom {
       steer: number;
       handbrake: boolean;
       weapon: number;
+      lights: boolean;
     },
   ): void {
     if (player.dead) return;
@@ -289,6 +305,7 @@ export class GameRoom {
 
     player.lastSeq = msg.seq;
     player.sprinting = msg.sprint;
+    player.lights = msg.lights;
 
     const wanted = WEAPON_BY_INDEX[msg.weapon];
     if (wanted && wanted !== player.loadout.current) switchWeapon(player.loadout, wanted);
@@ -757,6 +774,12 @@ export class GameRoom {
     const dt = Math.min(0.25, Math.max(1 / TICK_RATE, now - this.lastTickAt));
     this.lastTickAt = now;
 
+    this.worldTime = advanceWorldTime(this.worldTime, dt);
+    if (now >= this.weatherUntil) {
+      this.weather = pickWeather(this.weather, this.random);
+      this.weatherUntil = now + weatherDuration(this.random);
+    }
+
     for (const player of this.players.values()) {
       if (player.dead) {
         if (now >= player.respawnAt) this.respawn(player);
@@ -1066,6 +1089,8 @@ export class GameRoom {
       },
       profile: { name: player.name, money: player.money, skin: player.skin },
       spawn: { x: r2(player.move.x), z: r2(player.move.z), yaw: player.move.yaw },
+      worldTime: r4(this.worldTime),
+      weather: this.weather,
       roster,
     };
   }
@@ -1124,6 +1149,7 @@ export class GameRoom {
         vehicle.driverId ?? 0,
         hpPct,
         vehicle.colorSeed ?? vehicle.id,
+        this.vehicleLights(vehicle),
       ]);
     }
 
@@ -1168,11 +1194,21 @@ export class GameRoom {
       p: rows,
       v: vrows,
       ev: this.events,
+      wt: r4(this.worldTime),
+      wx: this.weather,
     };
     if (police.length > 0) snap.police = police;
     if (civilians.length > 0) snap.civilians = civilians;
     if (event) snap.event = event;
     return snap;
+  }
+
+  private vehicleLights(vehicle: ServerVehicle): number {
+    if (vehicle.driverId === null) return 0;
+    if (vehicle.driverId > 0) {
+      return this.players.get(vehicle.driverId)?.lights ? 1 : 0;
+    }
+    return nightFactor(this.worldTime) > 0.5 ? 1 : 0;
   }
 
   private flagsFor(player: ServerPlayer, now: number): number {

@@ -260,6 +260,11 @@ body {
   color: rgba(255, 255, 255, 0.25);
 }
 
+.hud-weather {
+  font-size: 13px;
+  line-height: 1;
+}
+
 .hud-money {
   position: absolute;
   top: 18px;

@@ -54,6 +54,7 @@ export interface VehiclePose {
   driverId: number;
   hp: number;
   colorSeed: number;
+  lights: number;
 }
 
 export interface CivilianPose {
@@ -88,6 +89,7 @@ function vehiclePose(row: VehicleRow): VehiclePose {
     driverId: row[7],
     hp: row[8] ?? 100,
     colorSeed: row[9] ?? row[0],
+    lights: row[10] ?? 0,
   };
 }
 
@@ -249,6 +251,7 @@ export class SnapshotTimeline {
       driverId: poseB.driverId,
       hp: poseB.hp,
       colorSeed: poseB.colorSeed,
+      lights: poseB.lights,
     };
   }
 

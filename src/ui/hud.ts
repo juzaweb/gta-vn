@@ -24,6 +24,9 @@ export interface HudState {
   event?: FreemodeEventState | null;
   eventDist?: number;
   interactPrompt?: string | null;
+  clock: string;
+  weatherLabel: string;
+  weatherIcon: string;
 }
 
 export interface ScoreRow {
@@ -41,6 +44,11 @@ const TEMPLATE = /* html */ `
         <span data-el="players">1</span> người chơi
         <span class="hud-sep">·</span><span data-el="ping">--</span> ms
         <span class="hud-sep">·</span><span data-el="fps">60</span> fps
+      </div>
+      <div class="hud-chip hud-chip-dim">
+        <span class="hud-weather" data-el="weather-icon">☀</span>
+        <span data-el="clock">--:--</span>
+        <span class="hud-sep">·</span><span data-el="weather">Trời quang</span>
       </div>
     </div>
     <div class="hud-money" data-el="money">$0</div>
@@ -78,7 +86,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -110,6 +118,9 @@ export class Hud {
   private readonly playersEl: HTMLElement;
   private readonly pingEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
+  private readonly clockEl: HTMLElement;
+  private readonly weatherIconEl: HTMLElement;
+  private readonly weatherEl: HTMLElement;
   private readonly moneyEl: HTMLElement;
   private readonly wantedEl: HTMLElement;
   private readonly wantedStars: HTMLElement[];
@@ -160,6 +171,9 @@ export class Hud {
     this.playersEl = el(hud, 'players');
     this.pingEl = el(hud, 'ping');
     this.fpsEl = el(hud, 'fps');
+    this.clockEl = el(hud, 'clock');
+    this.weatherIconEl = el(hud, 'weather-icon');
+    this.weatherEl = el(hud, 'weather');
     this.moneyEl = el(hud, 'money');
     this.wantedEl = el(hud, 'wanted');
     this.wantedStars = Array.from(this.wantedEl.querySelectorAll('span'));
@@ -225,6 +239,11 @@ export class Hud {
     this.playersEl.textContent = String(state.players);
     this.pingEl.textContent = state.ping > 0 ? String(Math.round(state.ping)) : '--';
     this.fpsEl.textContent = String(Math.round(state.fps));
+    if (this.clockEl.textContent !== state.clock) this.clockEl.textContent = state.clock;
+    if (this.weatherEl.textContent !== state.weatherLabel) {
+      this.weatherEl.textContent = state.weatherLabel;
+      this.weatherIconEl.textContent = state.weatherIcon;
+    }
     this.deathEl.classList.toggle('visible', state.dead);
     if (state.dead) {
       this.deathCountdown.textContent = `Hồi sinh sau ${Math.max(0, state.respawnIn).toFixed(1)} giây`;

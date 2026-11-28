@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -332,6 +332,26 @@ export const FREEMODE_EVENTS = {
     rewards: [300, 150] as readonly number[],
   },
 } as const;
+
+export type WeatherKind = 'clear' | 'rain' | 'fog';
+
+export const WEATHER_KINDS: readonly WeatherKind[] = ['clear', 'rain', 'fog'];
+
+export const TIME_CYCLE = {
+  /** Real seconds per full 24h in-game day. */
+  dayLengthSec: 12 * 60,
+  /** World time at server start (0 = 00:00, 1 = 24:00) — mid-morning. */
+  startTime: 0.34,
+  startWeather: 'clear' as WeatherKind,
+  /** Weather is rerolled every 3–5 real minutes. */
+  weatherMinSec: 180,
+  weatherMaxSec: 300,
+  /** Pick weights, aligned with WEATHER_KINDS (clear, rain, fog). */
+  weatherWeights: [0.55, 0.28, 0.17] as readonly number[],
+  /** Night window used for street lights and auto headlights. */
+  nightStart: 19.5 / 24,
+  nightEnd: 6 / 24,
+};
 
 export const SKIN_COLORS = [
   0xe8b48a, 0x8f5b3a, 0xd9a06a, 0x6b4630, 0xf0cfa8, 0x5c4033, 0xd8a382, 0x9c6b4a,

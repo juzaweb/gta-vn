@@ -38,6 +38,7 @@ describe('protocol validation', () => {
       steer: 0,
       handbrake: false,
       weapon: 1,
+      lights: false,
     };
     const good = parseClientMessage(JSON.stringify(base));
     expect(good.ok).toBe(true);
@@ -48,6 +49,11 @@ describe('protocol validation', () => {
     expect(parseClientMessage(JSON.stringify({ ...base, yaw: Number.NaN })).ok).toBe(false);
     expect(parseClientMessage(JSON.stringify({ ...base, pitch: 3 })).ok).toBe(false);
     expect(parseClientMessage(JSON.stringify({ ...base, weapon: 'smg' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ ...base, lights: 'on' })).ok).toBe(false);
+
+    const lit = parseClientMessage(JSON.stringify({ ...base, lights: true }));
+    expect(lit.ok).toBe(true);
+    if (lit.ok && lit.msg.t === 'input') expect(lit.msg.lights).toBe(true);
   });
 
   it('validates shoot and vehicle messages', () => {
@@ -78,6 +84,7 @@ describe('protocol validation', () => {
         steer: 0,
         handbrake: false,
         weapon: 2,
+        lights: false,
       }),
     );
     expect(input3.ok).toBe(true);

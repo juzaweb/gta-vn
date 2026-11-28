@@ -33,10 +33,87 @@ function createGlowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+const RAIN_COUNT = 650;
+const RAIN_RADIUS = 17;
+const RAIN_HEIGHT = 24;
+
+function createRainTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 16, 48);
+    const gradient = ctx.createLinearGradient(0, 0, 0, 48);
+    gradient.addColorStop(0, 'rgba(200, 224, 255, 0)');
+    gradient.addColorStop(0.25, 'rgba(200, 224, 255, 0.85)');
+    gradient.addColorStop(1, 'rgba(200, 224, 255, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(6, 0, 4, 48);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** One `Points` cloud of rain drops that wraps inside a box around the player. */
+class RainSystem {
+  private readonly points: THREE.Points;
+  private readonly geometry: THREE.BufferGeometry;
+  private readonly material: THREE.PointsMaterial;
+  private readonly positions: Float32Array;
+  private readonly speeds: Float32Array;
+  private enabled = false;
+
+  constructor(scene: THREE.Scene) {
+    this.positions = new Float32Array(RAIN_COUNT * 3);
+    this.speeds = new Float32Array(RAIN_COUNT);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      this.positions[i * 3] = (Math.random() * 2 - 1) * RAIN_RADIUS;
+      this.positions[i * 3 + 1] = Math.random() * RAIN_HEIGHT;
+      this.positions[i * 3 + 2] = (Math.random() * 2 - 1) * RAIN_RADIUS;
+      this.speeds[i] = 17 + Math.random() * 11;
+    }
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.material = new THREE.PointsMaterial({
+      map: createRainTexture(),
+      color: 0xcfe0f4,
+      size: 0.5,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    this.points.visible = enabled;
+  }
+
+  update(dt: number, x: number, z: number): void {
+    if (!this.enabled) return;
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const y = i * 3 + 1;
+      this.positions[y] -= this.speeds[i] * dt;
+      if (this.positions[y] < 0) this.positions[y] += RAIN_HEIGHT;
+    }
+    this.points.position.set(x, 0, z);
+    (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+}
+
 export class Effects {
   private readonly tracers: TracerFx[] = [];
   private readonly glows: GlowFx[] = [];
   private readonly glowTexture: THREE.CanvasTexture;
+  private readonly rain: RainSystem;
   private beacon: THREE.Mesh | null = null;
   private beaconRing: THREE.Mesh | null = null;
   private eventBeacon: THREE.Mesh | null = null;
@@ -44,6 +121,11 @@ export class Effects {
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
+    this.rain = new RainSystem(scene);
+  }
+
+  setRain(enabled: boolean): void {
+    this.rain.setEnabled(enabled);
   }
 
   setMissionBeacon(target: { x: number; z: number; color: number } | null): void {
@@ -193,7 +275,8 @@ export class Effects {
     this.glows.push({ sprite, material, life: duration, maxLife: duration });
   }
 
-  update(dt: number): void {
+  update(dt: number, focus?: { x: number; z: number }): void {
+    if (focus) this.rain.update(dt, focus.x, focus.z);
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const fx = this.tracers[i];
       fx.life -= dt;
@@ -221,6 +304,7 @@ export class Effects {
   }
 
   clear(): void {
+    this.rain.setEnabled(false);
     for (const fx of this.tracers) {
       this.scene.remove(fx.line);
       fx.geometry.dispose();

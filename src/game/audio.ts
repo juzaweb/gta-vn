@@ -7,6 +7,9 @@ export class GameAudio {
   private engineFilter: BiquadFilterNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainActive = false;
   private enabled = true;
 
   ensure(): void {
@@ -24,7 +27,7 @@ export class GameAudio {
     master.connect(ctx.destination);
     this.master = master;
 
-    const length = Math.floor(ctx.sampleRate * 0.6);
+    const length = Math.floor(ctx.sampleRate * 2.4);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
@@ -61,6 +64,22 @@ export class GameAudio {
     sirenOsc.start();
     this.sirenOsc = sirenOsc;
     this.sirenGain = sirenGain;
+
+    const rainSource = ctx.createBufferSource();
+    rainSource.buffer = buffer;
+    rainSource.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'lowpass';
+    rainFilter.frequency.value = 1100;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    rainSource.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(master);
+    rainSource.start();
+    this.rainSource = rainSource;
+    this.rainGain = rainGain;
+
     void ctx.resume();
   }
 
@@ -217,9 +236,29 @@ export class GameAudio {
     }
   }
 
+  rain(active: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.rainGain) return;
+    if (this.rainActive === active) return;
+    this.rainActive = active;
+    const target = active && this.enabled ? 0.075 : 0;
+    this.rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.6);
+  }
+
+  thunder(): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(2.2, 120, 0.6, 0.55, 'lowpass');
+    this.tone(52, 20, 1.8, 0.22, 'sawtooth');
+  }
+
   dispose(): void {
     this.engineOsc?.stop();
     this.sirenOsc?.stop();
+    try {
+      this.rainSource?.stop();
+    } catch {
+      /* already stopped */
+    }
     void this.ctx?.close();
     this.ctx = null;
     this.master = null;
@@ -229,5 +268,8 @@ export class GameAudio {
     this.engineFilter = null;
     this.sirenGain = null;
     this.sirenOsc = null;
+    this.rainGain = null;
+    this.rainSource = null;
+    this.rainActive = false;
   }
 }

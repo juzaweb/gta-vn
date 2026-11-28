@@ -9,6 +9,10 @@ export class CarVisual {
   private readonly wheelRadius: number;
   private sirenRed: THREE.MeshStandardMaterial | null = null;
   private sirenBlue: THREE.MeshStandardMaterial | null = null;
+  private headlightMaterial: THREE.MeshStandardMaterial | null = null;
+  private beamMaterial: THREE.MeshBasicMaterial | null = null;
+  private readonly beams: THREE.Mesh[] = [];
+  private lightsOn = false;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
   private readonly type: VehicleType;
   private colorSeed: number;
@@ -141,6 +145,7 @@ export class CarVisual {
       emissiveIntensity: 1.2,
       roughness: 0.4,
     });
+    this.headlightMaterial = lightMaterial;
     const tailMaterial = new THREE.MeshStandardMaterial({
       color: 0xd23b2f,
       emissive: 0x8a120c,
@@ -194,6 +199,50 @@ export class CarVisual {
         child.receiveShadow = true;
       }
     });
+
+    const beamHeight = 8.5;
+    const beamMaterial = new THREE.MeshBasicMaterial({
+      color: 0xfff1c2,
+      transparent: true,
+      opacity: 0.15,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    this.beamMaterial = beamMaterial;
+    this.disposables.push(beamMaterial);
+    for (const side of [-1, 1]) {
+      const beamGeometry = new THREE.ConeGeometry(
+        spec.width * 0.55,
+        beamHeight,
+        12,
+        1,
+        true,
+      );
+      beamGeometry.rotateX(Math.PI / 2);
+      this.disposables.push(beamGeometry);
+      const beam = new THREE.Mesh(beamGeometry, beamMaterial);
+      beam.position.set(
+        side * spec.width * 0.32,
+        chassisY + 0.04,
+        -spec.length / 2 - beamHeight / 2 + 0.2,
+      );
+      beam.castShadow = false;
+      beam.receiveShadow = false;
+      beam.visible = false;
+      this.beams.push(beam);
+      this.group.add(beam);
+    }
+  }
+
+  /** Toggle the fake volumetric headlight beams (and the emissive lamp lenses). */
+  setHeadlights(on: boolean): void {
+    if (this.lightsOn === on) return;
+    this.lightsOn = on;
+    for (const beam of this.beams) beam.visible = on;
+    if (this.beamMaterial) this.beamMaterial.opacity = on ? 0.15 : 0;
+    if (this.headlightMaterial) this.headlightMaterial.emissiveIntensity = on ? 2.6 : 0.35;
   }
 
   private geometry<T extends THREE.BufferGeometry>(geometry: T): T {

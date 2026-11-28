@@ -40,6 +40,7 @@ function inputFor(seq: number, overrides: Record<string, unknown> = {}) {
     steer: 0,
     handbrake: false,
     weapon: 0,
+    lights: false,
     ...overrides,
   };
 }
@@ -583,6 +584,7 @@ describe('game server integration', () => {
         steer: 0,
         handbrake: false,
         weapon: 0,
+        lights: false,
       });
     }
 
