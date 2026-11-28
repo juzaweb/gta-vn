@@ -152,6 +152,16 @@ export class GameAudio {
     window.setTimeout(() => this.tone(920, 760, 0.16, 0.12, 'square'), 180);
   }
 
+  checkpoint(): void {
+    this.tone(988, 1318, 0.09, 0.16, 'triangle');
+  }
+
+  eventFanfare(): void {
+    this.tone(523, 659, 0.1, 0.14, 'triangle');
+    window.setTimeout(() => this.tone(659, 784, 0.11, 0.14, 'triangle'), 95);
+    window.setTimeout(() => this.tone(784, 1046, 0.18, 0.15, 'triangle'), 190);
+  }
+
   hitMarker(): void {
     this.tone(1180, 900, 0.055, 0.13, 'triangle');
   }

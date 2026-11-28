@@ -56,6 +56,7 @@ import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import type { CarState } from '../shared/sim/vehicle';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
+import { FreemodeEventManager } from './events';
 import { MissionManager } from './missions';
 import type { ProfileStore } from './persistence';
 import { PoliceManager } from './police';
@@ -107,6 +108,7 @@ export interface ServerVehicle {
   wreckedAt: number;
   explodeAt: number;
   npcTraffic?: boolean;
+  armoredTruck?: boolean;
   spawnSpot?: { x: number; z: number; yaw: number; type: VehicleType };
 }
 
@@ -122,6 +124,7 @@ export class GameRoom {
   readonly civilians = new CivilianManager();
   readonly traffic = new TrafficManager();
   readonly missions = new MissionManager();
+  readonly freemodeEvents = new FreemodeEventManager();
   events: GameEvent[] = [];
   tickCount = 0;
 
@@ -468,6 +471,16 @@ export class GameRoom {
     this.events.push({ k: 'notice', id: playerId, text, tone });
   }
 
+  broadcastEventMsg(text: string, tone: 'ok' | 'warn' | 'bad' = 'ok'): void {
+    this.events.push({ k: 'event_msg', text, tone });
+  }
+
+  awardMoney(player: ServerPlayer, amount: number): void {
+    if (amount <= 0) return;
+    player.money += Math.round(amount);
+    this.profiles.save(this.profileOf(player));
+  }
+
   private applyArmorAndHealth(victim: ServerPlayer, amount: number): void {
     if (amount <= 0) return;
     let remaining = amount;
@@ -793,6 +806,7 @@ export class GameRoom {
     this.civilians.tick(dt, now, this);
     this.traffic.tick(dt, now, this);
     this.missions.tick(dt, now, this);
+    this.freemodeEvents.tick(dt, now, this);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
       for (const [key, until] of this.ramCooldowns) {
@@ -918,6 +932,7 @@ export class GameRoom {
   ): void {
     if (vehicle.wrecked || amount <= 0) return;
     vehicle.hp = Math.max(0, vehicle.hp - amount);
+    this.freemodeEvents.onVehicleDamaged(vehicle.id, attacker, amount);
     if (vehicle.hp <= 0) {
       this.explodeVehicle(vehicle, attacker, now);
     }
@@ -963,6 +978,7 @@ export class GameRoom {
 
     this.events.push({ k: 'explode', id: vehicle.id, x: r2(ex), y: 0.5, z: r2(ez) });
     this.civilians.alertExplosion(ex, ez, now);
+    this.freemodeEvents.onVehicleExploded(vehicle.id, attacker, this);
 
     const radius = VEHICLE_DAMAGE.explosionRadius;
     const radiusSq = radius * radius;
@@ -1144,6 +1160,7 @@ export class GameRoom {
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);
     const civilians: CivilianRow[] = this.civilians.rowsFor(px, pz);
+    const event = this.freemodeEvents.snapshotFor(player.id, this);
     const snap: SnapshotMessage = {
       t: 'snap',
       tick: this.tickCount,
@@ -1154,6 +1171,7 @@ export class GameRoom {
     };
     if (police.length > 0) snap.police = police;
     if (civilians.length > 0) snap.civilians = civilians;
+    if (event) snap.event = event;
     return snap;
   }
 

@@ -94,6 +94,24 @@ export interface MissionSnapshot {
   progress: number;
 }
 
+export type FreemodeEventKind = 'armored_truck' | 'race' | 'turf';
+export type FreemodeEventPhase = 'announce' | 'active';
+
+export interface FreemodeEventState {
+  kind: FreemodeEventKind;
+  phase: FreemodeEventPhase;
+  timeLeft: number;
+  x: number;
+  z: number;
+  radius?: number;
+  checkpoint?: number;
+  totalCheckpoints?: number;
+  nextX?: number;
+  nextZ?: number;
+  myScore?: number;
+  top: Array<[number, string, number]>;
+}
+
 export interface SelfSnapshot {
   id: number;
   seq: number;
@@ -132,7 +150,8 @@ export type GameEvent =
   | { k: 'exit'; id: number; v: number }
   | { k: 'respawn'; id: number; x: number; y: number; z: number }
   | { k: 'explode'; id: number; x: number; y: number; z: number }
-  | { k: 'notice'; id: number; text: string; tone?: 'ok' | 'warn' | 'bad' };
+  | { k: 'notice'; id: number; text: string; tone?: 'ok' | 'warn' | 'bad' }
+  | { k: 'event_msg'; text: string; tone?: 'ok' | 'warn' | 'bad' };
 
 export interface SnapshotMessage {
   t: 'snap';
@@ -142,6 +161,7 @@ export interface SnapshotMessage {
   v: VehicleRow[];
   police?: PoliceRow[];
   civilians?: CivilianRow[];
+  event?: FreemodeEventState;
   ev: GameEvent[];
 }
 
@@ -329,4 +349,26 @@ export function parseClientMessage(raw: string): ParseResult {
     default:
       return { ok: false, error: 'unknown-type' };
   }
+}
+
+export function isValidFreemodeEventState(value: unknown): value is FreemodeEventState {
+  const s = obj(value);
+  if (!s) return false;
+  if (s.kind !== 'armored_truck' && s.kind !== 'race' && s.kind !== 'turf') return false;
+  if (s.phase !== 'announce' && s.phase !== 'active') return false;
+  if (!isNum(s.timeLeft) || s.timeLeft < 0 || !isNum(s.x) || !isNum(s.z)) return false;
+  if (s.radius !== undefined && (!isNum(s.radius) || s.radius <= 0)) return false;
+  if (s.checkpoint !== undefined && (!isInt(s.checkpoint) || s.checkpoint < 0)) return false;
+  if (s.totalCheckpoints !== undefined && (!isInt(s.totalCheckpoints) || s.totalCheckpoints < 1)) {
+    return false;
+  }
+  if (s.nextX !== undefined && !isNum(s.nextX)) return false;
+  if (s.nextZ !== undefined && !isNum(s.nextZ)) return false;
+  if (s.myScore !== undefined && !isNum(s.myScore)) return false;
+  if (!Array.isArray(s.top)) return false;
+  for (const row of s.top) {
+    if (!Array.isArray(row) || row.length !== 3) return false;
+    if (!isInt(row[0]) || typeof row[1] !== 'string' || !isNum(row[2])) return false;
+  }
+  return true;
 }

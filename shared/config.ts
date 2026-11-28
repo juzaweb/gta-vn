@@ -308,6 +308,31 @@ export const MISSIONS = {
   deliveryMaxDist: 350,
 } as const;
 
+export const FREEMODE_EVENTS = {
+  idleMinSec: 120,
+  idleMaxSec: 180,
+  announceSec: 15,
+  armoredTruck: {
+    durationSec: 90,
+    maxHp: 450,
+    minReward: 400,
+    maxReward: 600,
+    wantedStars: 3,
+    cruiseSpeed: 13,
+  },
+  race: {
+    durationSec: 120,
+    checkpointCount: 8,
+    checkpointRadius: 6.5,
+    rewards: [350, 200, 100] as readonly number[],
+  },
+  turf: {
+    durationSec: 60,
+    radius: 14,
+    rewards: [300, 150] as readonly number[],
+  },
+} as const;
+
 export const SKIN_COLORS = [
   0xe8b48a, 0x8f5b3a, 0xd9a06a, 0x6b4630, 0xf0cfa8, 0x5c4033, 0xd8a382, 0x9c6b4a,
 ];

@@ -39,6 +39,8 @@ export class Effects {
   private readonly glowTexture: THREE.CanvasTexture;
   private beacon: THREE.Mesh | null = null;
   private beaconRing: THREE.Mesh | null = null;
+  private eventBeacon: THREE.Mesh | null = null;
+  private eventRing: THREE.Mesh | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
@@ -81,6 +83,48 @@ export class Effects {
       this.beaconRing.visible = true;
       this.beaconRing.position.set(target.x, 0.08, target.z);
       (this.beaconRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    }
+  }
+
+  setEventBeacon(target: { x: number; z: number; color: number; radius?: number } | null): void {
+    if (!target) {
+      if (this.eventBeacon) this.eventBeacon.visible = false;
+      if (this.eventRing) this.eventRing.visible = false;
+      return;
+    }
+    if (!this.eventBeacon) {
+      const geo = new THREE.CylinderGeometry(0.6, 0.95, 55, 16, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.eventBeacon = new THREE.Mesh(geo, mat);
+      this.scene.add(this.eventBeacon);
+
+      const ringGeo = new THREE.RingGeometry(0.9, 1.0, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.eventRing = new THREE.Mesh(ringGeo, ringMat);
+      this.scene.add(this.eventRing);
+    }
+    const radius = target.radius ?? 6;
+    this.eventBeacon.visible = true;
+    this.eventBeacon.position.set(target.x, 27.5, target.z);
+    (this.eventBeacon.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    if (this.eventRing) {
+      this.eventRing.visible = true;
+      this.eventRing.position.set(target.x, 0.09, target.z);
+      this.eventRing.scale.set(radius, 1, radius);
+      (this.eventRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
     }
   }
 

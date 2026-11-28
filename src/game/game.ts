@@ -16,6 +16,7 @@ import type { Aabb } from '../../shared/math';
 import type {
   ChatMessage,
   ErrorMessage,
+  FreemodeEventState,
   GameEvent,
   InputMessage,
   RosterEntry,
@@ -79,6 +80,9 @@ export class Game {
   private roster = new Map<number, RosterEntry>();
 
   private selfSnapshot: SelfSnapshot | null = null;
+  private freemodeEvent: FreemodeEventState | null = null;
+  private lastEventCheckpoint = -1;
+  private lastEventPhase: string | null = null;
   private selfId = 0;
   private playerName = '';
   private running = false;
@@ -180,6 +184,26 @@ export class Game {
   handleSnapshot(snapshot: SnapshotMessage): void {
     const view = this.timeline.push(snapshot);
     this.selfSnapshot = snapshot.self;
+    const prevEvent = this.freemodeEvent;
+    this.freemodeEvent = snapshot.event ?? null;
+    if (this.freemodeEvent) {
+      if (this.freemodeEvent.phase === 'active' && this.lastEventPhase !== 'active') {
+        this.audio.eventFanfare();
+      }
+      if (
+        this.freemodeEvent.kind === 'race' &&
+        this.freemodeEvent.phase === 'active' &&
+        prevEvent?.kind === 'race' &&
+        (this.freemodeEvent.checkpoint ?? 0) > this.lastEventCheckpoint
+      ) {
+        this.audio.checkpoint();
+      }
+      this.lastEventPhase = this.freemodeEvent.phase;
+      this.lastEventCheckpoint = this.freemodeEvent.checkpoint ?? 0;
+    } else {
+      this.lastEventPhase = null;
+      this.lastEventCheckpoint = -1;
+    }
     this.predictor.applyServer(snapshot.self, view.vehicles, this.colliders);
     if (snapshot.ev.length > 0) this.applyEvents(snapshot.ev);
   }
@@ -318,6 +342,20 @@ export class Game {
       });
     } else {
       this.effects.setMissionBeacon(null);
+    }
+
+    if (this.freemodeEvent) {
+      const ev = this.freemodeEvent;
+      const color =
+        ev.kind === 'armored_truck' ? 0x56d98a : ev.kind === 'race' ? 0x38bdf8 : 0xc084fc;
+      this.effects.setEventBeacon({
+        x: ev.x,
+        z: ev.z,
+        color,
+        radius: ev.radius ?? (ev.kind === 'armored_truck' ? 5 : 6.5),
+      });
+    } else {
+      this.effects.setEventBeacon(null);
     }
 
     this.effects.update(dt);
@@ -692,6 +730,7 @@ export class Game {
       cops,
       this.pois,
       missionTarget,
+      this.freemodeEvent,
     );
   }
 
@@ -746,6 +785,10 @@ export class Game {
       evading: self?.evading ?? false,
       mission: self?.mission,
       missionDist,
+      event: this.freemodeEvent,
+      eventDist: this.freemodeEvent
+        ? Math.hypot(this.freemodeEvent.x - this.visual.x, this.freemodeEvent.z - this.visual.z)
+        : undefined,
       interactPrompt,
     });
   }
@@ -864,6 +907,14 @@ export class Game {
             } else if ((event.tone ?? 'ok') === 'ok') {
               this.audio.cash();
             }
+          }
+          break;
+        }
+        case 'event_msg': {
+          this.hud.showToast(event.text, event.tone ?? 'ok');
+          this.chat.addSystem(event.text);
+          if ((event.tone ?? 'ok') === 'ok') {
+            this.audio.eventFanfare();
           }
           break;
         }

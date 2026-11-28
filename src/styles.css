@@ -1096,3 +1096,59 @@ body {
   font-weight: 800;
   color: #56d98a;
 }
+
+.hud-event {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 320px;
+  max-width: min(560px, 72vw);
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: rgba(10, 14, 20, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: #eef2f7;
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+  text-align: center;
+}
+
+.hud-event.visible {
+  display: flex;
+}
+
+.hud-event[data-kind='armored_truck'] {
+  border-color: rgba(86, 217, 138, 0.65);
+}
+
+.hud-event[data-kind='turf'] {
+  border-color: rgba(192, 132, 252, 0.65);
+}
+
+.hud-event-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.hud-event-title {
+  color: #ffd166;
+}
+
+.hud-event-timer {
+  color: #56d98a;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-event-meta {
+  font-size: 11.5px;
+  color: #cdd7e3;
+}

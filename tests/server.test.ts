@@ -428,6 +428,32 @@ describe('game room', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('triggers a freemode race event, includes it in snapshots, and awards finish prize', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 7000;
+    const room = new GameRoom(store, () => clock);
+    const sent: ServerMessage[] = [];
+    const racer = room.addPlayer(fakeConnection(sent), TOKEN_A, 'Racer');
+
+    room.freemodeEvents.startEvent('race', room, true);
+    const before = racer.money;
+
+    for (let step = 0; step < 8; step++) {
+      const ev = room.freemodeEvents.snapshotFor(racer.id, room);
+      expect(ev?.kind).toBe('race');
+      expect(ev?.phase).toBe('active');
+      racer.move.x = ev!.x;
+      racer.move.z = ev!.z;
+      clock += 0.1;
+      room.tick();
+    }
+
+    expect(room.freemodeEvents.phase).toBe('idle');
+    expect(racer.money).toBe(before + 350);
+    expect(room.events.some((e) => e.k === 'event_msg')).toBe(true);
+    store.close();
+  });
 });
 
 class TestClient {

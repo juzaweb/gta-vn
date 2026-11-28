@@ -1,4 +1,5 @@
 import type { PoiPoint } from '../../shared/city';
+import type { FreemodeEventState } from '../../shared/protocol';
 
 export interface MinimapPlayer {
   x: number;
@@ -48,6 +49,7 @@ export class MinimapRenderer {
     cops: MinimapCop[] = [],
     pois: readonly PoiPoint[] = [],
     missionTarget: MinimapMissionTarget | null = null,
+    freemodeEvent: FreemodeEventState | null = null,
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -135,7 +137,49 @@ export class MinimapRenderer {
       ctx.stroke();
     }
 
+    if (freemodeEvent && freemodeEvent.radius) {
+      ctx.strokeStyle =
+        freemodeEvent.kind === 'turf' ? 'rgba(192, 132, 252, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+      ctx.fillStyle =
+        freemodeEvent.kind === 'turf' ? 'rgba(192, 132, 252, 0.2)' : 'rgba(56, 189, 248, 0.18)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(freemodeEvent.x, freemodeEvent.z, freemodeEvent.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     ctx.restore();
+
+    if (freemodeEvent) {
+      const dx = freemodeEvent.x - self.x;
+      const dz = freemodeEvent.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      const clamped = Math.min(dist, VIEW_RADIUS - 7);
+      const ratio = dist > 0.001 ? clamped / dist : 0;
+      const ex = half + dx * ratio * scale;
+      const ey = half + dz * ratio * scale;
+      const color =
+        freemodeEvent.kind === 'armored_truck'
+          ? '#56d98a'
+          : freemodeEvent.kind === 'race'
+            ? '#38bdf8'
+            : '#c084fc';
+      const icon =
+        freemodeEvent.kind === 'armored_truck' ? '$' : freemodeEvent.kind === 'race' ? '⚑' : '★';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0c1016';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#0c1016';
+      ctx.font = 'bold 8.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(icon, ex, ey + 0.5);
+    }
 
     if (missionTarget) {
       const dx = missionTarget.x - self.x;

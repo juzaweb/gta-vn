@@ -1,4 +1,4 @@
-import type { MissionSnapshot } from '../../shared/protocol';
+import type { FreemodeEventState, MissionSnapshot } from '../../shared/protocol';
 
 export interface HudState {
   hp: number;
@@ -21,6 +21,8 @@ export interface HudState {
   evading: boolean;
   mission?: MissionSnapshot;
   missionDist?: number;
+  event?: FreemodeEventState | null;
+  eventDist?: number;
   interactPrompt?: string | null;
 }
 
@@ -49,6 +51,13 @@ const TEMPLATE = /* html */ `
     <div class="hud-mission" data-el="mission">
       <div class="hud-mission-title" data-el="mission-title">Phi vụ</div>
       <div class="hud-mission-meta" data-el="mission-meta">0s</div>
+    </div>
+    <div class="hud-event" data-el="event-banner">
+      <div class="hud-event-head">
+        <span class="hud-event-title" data-el="event-title">Sự kiện</span>
+        <span class="hud-event-timer" data-el="event-timer">0s</span>
+      </div>
+      <div class="hud-event-meta" data-el="event-meta"></div>
     </div>
     <div class="hud-toast" data-el="toast"></div>
     <div class="hud-interact" data-el="interact"></div>
@@ -114,6 +123,10 @@ export class Hud {
   private readonly missionBox: HTMLElement;
   private readonly missionTitle: HTMLElement;
   private readonly missionMeta: HTMLElement;
+  private readonly eventBox: HTMLElement;
+  private readonly eventTitle: HTMLElement;
+  private readonly eventTimer: HTMLElement;
+  private readonly eventMeta: HTMLElement;
   private readonly interactEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
@@ -162,6 +175,10 @@ export class Hud {
     this.missionBox = el(hud, 'mission');
     this.missionTitle = el(hud, 'mission-title');
     this.missionMeta = el(hud, 'mission-meta');
+    this.eventBox = el(hud, 'event-banner');
+    this.eventTitle = el(hud, 'event-title');
+    this.eventTimer = el(hud, 'event-timer');
+    this.eventMeta = el(hud, 'event-meta');
     this.interactEl = el(hud, 'interact');
     this.toastEl = el(hud, 'toast');
     this.killsEl = el(hud, 'kills');
@@ -236,6 +253,38 @@ export class Hud {
       this.missionMeta.textContent = `Còn ${Math.ceil(state.mission.timeLeft)}s${distText}`;
     } else {
       this.missionBox.classList.remove('visible');
+    }
+
+    if (state.event) {
+      const ev = state.event;
+      this.eventBox.classList.add('visible');
+      this.eventBox.dataset.kind = ev.kind;
+      const name =
+        ev.kind === 'armored_truck'
+          ? 'XE BỌC THÉP CHỞ TIỀN'
+          : ev.kind === 'race'
+            ? 'ĐUA CHECKPOINT'
+            : 'CHIẾM VÙNG LÃNH THỔ';
+      const phaseLabel = ev.phase === 'announce' ? 'Sắp bắt đầu' : 'Đang diễn ra';
+      this.eventTitle.textContent = `${name} · ${phaseLabel}`;
+      this.eventTimer.textContent = `${Math.ceil(ev.timeLeft)}s`;
+
+      const parts: string[] = [];
+      if (state.eventDist !== undefined) parts.push(`Cách ${Math.round(state.eventDist)} m`);
+      if (ev.kind === 'race' && ev.totalCheckpoints) {
+        parts.push(`Chốt ${ev.checkpoint ?? 0}/${ev.totalCheckpoints}`);
+      } else if (ev.kind === 'turf') {
+        parts.push(`Điểm của bạn: ${ev.myScore ?? 0}`);
+      } else if (ev.kind === 'armored_truck' && ev.phase === 'active') {
+        parts.push(`Sát thương: ${ev.myScore ?? 0}`);
+      }
+      if (ev.top.length > 0) {
+        const leaders = ev.top.map(([, n, s], i) => `#${i + 1} ${n} (${s})`).join(' · ');
+        parts.push(leaders);
+      }
+      this.eventMeta.textContent = parts.join('  |  ');
+    } else {
+      this.eventBox.classList.remove('visible');
     }
 
     if (state.interactPrompt && !state.dead) {
