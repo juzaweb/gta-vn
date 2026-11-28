@@ -12,3 +12,4 @@
 - [ ] Băng đảng (Gang/Crew) & Nhà an toàn (Safehouse) — docs/plans/2026-11-28-gangs-safehouse-plan.md
 - [ ] Trực thăng & Nhảy dù (Helicopter & Parachute) — docs/plans/2026-11-28-helicopter-parachute-plan.md
 - [ ] Đại Phi Vụ Cướp Ngân Hàng (Co-op Bank Heist: khoan két, hốt tiền, tẩu thoát) — docs/plans/2026-11-28-bank-heist-plan.md
+- [ ] Săn Tiền Thưởng (Bounty Hunting: treo thưởng PvP, ký quỹ, thợ săn nhận tiền) — docs/plans/2026-11-28-bounty-hunting-plan.md
