@@ -158,6 +158,7 @@ export function unlockWeapon(loadout: Loadout, weapon: WeaponId): void {
 export function refillAllAmmo(loadout: Loadout): void {
   for (const id of WEAPON_ORDER) {
     if (!hasWeapon(loadout, id)) continue;
+    if (id === 'bat' || id === 'grenade') continue;
     const spec = WEAPONS[id];
     loadout.ammo[id].mag = spec.magSize;
     loadout.ammo[id].reserve = spec.reserveMax;
@@ -165,14 +166,17 @@ export function refillAllAmmo(loadout: Loadout): void {
 }
 
 export function createLoadout(unlocked = DEFAULT_UNLOCKED_WEAPONS): Loadout {
+  const grenadeCarried = (unlocked & (1 << WEAPONS.grenade.index)) !== 0;
   return {
     current: 'pistol',
     unlocked,
     ammo: {
+      bat: { mag: WEAPONS.bat.magSize, reserve: 0 },
       pistol: { mag: WEAPONS.pistol.magSize, reserve: 48 },
       smg: { mag: WEAPONS.smg.magSize, reserve: 90 },
       shotgun: { mag: WEAPONS.shotgun.magSize, reserve: WEAPONS.shotgun.reserveMax },
-      rifle: { mag: WEAPONS.rifle.magSize, reserve: WEAPONS.rifle.reserveMax },
+      carbine: { mag: WEAPONS.carbine.magSize, reserve: WEAPONS.carbine.reserveMax },
+      grenade: { mag: grenadeCarried ? WEAPONS.grenade.magSize : 0, reserve: 0 },
     },
     reloadEnd: 0,
     nextFire: 0,

@@ -1,6 +1,7 @@
 import {
   CHAT_MIN_INTERVAL_MS,
   DRIVEBY_WEAPONS,
+  GRENADE,
   INPUT_STEP,
   INTEREST_RADIUS,
   INTEREST_RADIUS_SQ,
@@ -22,6 +23,7 @@ import {
   VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
+  WEAPONS,
 } from '../shared/config';
 import type { TuningItem, VehicleType, WeatherKind } from '../shared/config';
 import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
@@ -31,6 +33,7 @@ import type {
   ChatMessage,
   CivilianRow,
   GameEvent,
+  GrenadeRow,
   PlayerRow,
   PoliceRow,
   RosterEntry,
@@ -43,6 +46,7 @@ import type {
 } from '../shared/protocol';
 import {
   castPellets,
+  castShot,
   consumeShot,
   createLoadout,
   currentAmmo,
@@ -51,12 +55,15 @@ import {
   isReloading,
   refillAllAmmo,
   reloadRemaining,
+  shotDirection,
   startReload,
   switchWeapon,
   tickWeapon,
   unlockWeapon,
 } from '../shared/sim/combat';
 import type { Loadout, VehicleTarget } from '../shared/sim/combat';
+import { createGrenade, grenadeExplosionDamage, stepGrenade } from '../shared/sim/grenade';
+import type { GrenadeState } from '../shared/sim/grenade';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
@@ -109,6 +116,8 @@ export interface ServerPlayer {
   boosting: boolean;
   /** Last handbrake request, used for the fast drifting nitro refill. */
   handbrake: boolean;
+  /** Server-owned grenade throw cooldown, survives weapon switches. */
+  nextGrenadeAt: number;
 }
 
 export interface ServerVehicle {
@@ -148,6 +157,7 @@ export class GameRoom {
   readonly traffic = new TrafficManager();
   readonly missions = new MissionManager();
   readonly freemodeEvents = new FreemodeEventManager();
+  readonly grenades = new Map<number, GrenadeState>();
   events: GameEvent[] = [];
   tickCount = 0;
   worldTime = TIME_CYCLE.startTime;
@@ -155,6 +165,7 @@ export class GameRoom {
 
   private nextPlayerId = 1;
   private nextVehicleId = 1;
+  private nextGrenadeId = 1;
   private spawnCursor = 0;
   private hashTick = -1;
   private lastTickAt: number;
@@ -262,6 +273,7 @@ export class GameRoom {
       lights: false,
       boosting: false,
       handbrake: false,
+      nextGrenadeAt: 0,
     };
 
     this.players.set(player.id, player);
@@ -438,6 +450,14 @@ export class GameRoom {
     const now = this.now();
     const loadout = player.loadout;
     if (isReloading(loadout, now)) return;
+    if (loadout.current === 'bat') {
+      this.meleeAttack(player, yaw, now);
+      return;
+    }
+    if (loadout.current === 'grenade') {
+      this.throwGrenade(player, yaw, pitch, now);
+      return;
+    }
     if (!consumeShot(loadout, now)) {
       if (currentAmmo(loadout).mag <= 0) startReload(loadout, now);
       return;
@@ -513,21 +533,18 @@ export class GameRoom {
     const civDmg = new Map<number, number>();
     let anyHitEntity = false;
 
-    for (let i = 0; i < hits.length; i++) {
-      const hit = hits[i];
-      if (i < 3) {
-        this.events.push({
-          k: 'shot',
-          id: player.id,
-          w: spec.index,
-          ox: r2(origin.x),
-          oy: r2(origin.y),
-          oz: r2(origin.z),
-          ex: r2(hit.x),
-          ey: r2(hit.y),
-          ez: r2(hit.z),
-        });
-      }
+    for (const hit of hits) {
+      this.events.push({
+        k: 'shot',
+        id: player.id,
+        w: spec.index,
+        ox: r2(origin.x),
+        oy: r2(origin.y),
+        oz: r2(origin.z),
+        ex: r2(hit.x),
+        ey: r2(hit.y),
+        ez: r2(hit.z),
+      });
       if (hit.kind === 'vehicle') {
         anyHitEntity = true;
         vehicleDmg.set(hit.targetId, (vehicleDmg.get(hit.targetId) ?? 0) + spec.damage);
@@ -567,6 +584,206 @@ export class GameRoom {
       this.addWanted(player, 1, false);
     }
   }
+
+  private meleeAttack(player: ServerPlayer, yaw: number, now: number): void {
+    const loadout = player.loadout;
+    const spec = WEAPONS.bat;
+    if (now < loadout.nextFire) return;
+    loadout.nextFire = now + spec.fireInterval;
+
+    const origin = {
+      x: player.move.x,
+      y: player.move.y + PLAYER.eyeHeight,
+      z: player.move.z,
+    };
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const coneCos = Math.cos(0.7);
+    const rangeSq = spec.range * spec.range;
+
+    type MeleeKind = 'player' | 'cop' | 'civilian' | 'vehicle';
+    interface MeleeHit {
+      kind: MeleeKind;
+      id: number;
+      dist: number;
+      x: number;
+      y: number;
+      z: number;
+    }
+    const hits: MeleeHit[] = [];
+
+    const consider = (kind: MeleeKind, id: number, x: number, y: number, z: number): void => {
+      const dx = x - player.move.x;
+      const dz = z - player.move.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > rangeSq || d2 < 1e-6) return;
+      const dist = Math.sqrt(d2);
+      if ((dx * fx + dz * fz) / dist < coneCos) return;
+      const targetY = y + 1.0;
+      const dirY = (targetY - origin.y) / dist;
+      const blocked =
+        castShot(origin, { x: dx / dist, y: dirY, z: dz / dist }, dist, [], this.city.colliders)
+          .kind !== 'none';
+      if (blocked) return;
+      hits.push({ kind, id, dist, x, y: targetY, z });
+    };
+
+    for (const other of this.players.values()) {
+      if (other.id === player.id || other.dead) continue;
+      consider('player', other.id, other.move.x, other.move.y, other.move.z);
+    }
+    for (const cop of this.police.cops.values()) {
+      if (cop.dead || cop.vehicleId !== null) continue;
+      consider('cop', cop.id, cop.move.x, cop.move.y, cop.move.z);
+    }
+    for (const civ of this.civilians.civilians.values()) {
+      if (civ.dead) continue;
+      consider('civilian', civ.id, civ.move.x, civ.move.y, civ.move.z);
+    }
+    for (const vehicle of this.vehicles.values()) {
+      if (vehicle.wrecked) continue;
+      consider('vehicle', vehicle.id, vehicle.car.x, 0, vehicle.car.z);
+    }
+
+    const best = hits.reduce<MeleeHit | null>(
+      (closest, hit) => (!closest || hit.dist < closest.dist ? hit : closest),
+      null,
+    );
+    const hitX = best ? best.x : origin.x + fx * spec.range;
+    const hitY = best ? best.y : player.move.y + 1.0;
+    const hitZ = best ? best.z : origin.z + fz * spec.range;
+
+    this.events.push({
+      k: 'shot',
+      id: player.id,
+      w: spec.index,
+      ox: r2(origin.x),
+      oy: r2(origin.y),
+      oz: r2(origin.z),
+      ex: r2(hitX),
+      ey: r2(hitY),
+      ez: r2(hitZ),
+    });
+
+    if (!best) return;
+    if (best.kind === 'player') {
+      const victim = this.players.get(best.id);
+      if (victim) {
+        this.addWanted(player, 1, false);
+        this.damage(player, victim, spec.damage, spec.index);
+      }
+    } else if (best.kind === 'cop') {
+      this.addWanted(player, 1, false);
+      this.police.damageCop(best.id, spec.damage, player, spec.index, now, this);
+    } else if (best.kind === 'civilian') {
+      this.addWanted(player, 1, false);
+      this.civilians.damageCivilian(best.id, spec.damage, player, spec.index, now, this);
+    } else {
+      const vehicle = this.vehicles.get(best.id);
+      if (vehicle) this.damageVehicle(vehicle, spec.damage, player, now);
+    }
+  }
+
+  private throwGrenade(player: ServerPlayer, yaw: number, pitch: number, now: number): void {
+    const loadout = player.loadout;
+    const ammo = loadout.ammo.grenade;
+    const spec = WEAPONS.grenade;
+    if (now < player.nextGrenadeAt || ammo.mag <= 0) return;
+    if (this.grenades.size >= GRENADE.maxInFlight) {
+      this.notify(player.id, 'Quá nhiều lựu đạn đang bay!', 'warn');
+      return;
+    }
+
+    ammo.mag -= 1;
+    player.nextGrenadeAt = now + GRENADE.fireInterval;
+    const origin = {
+      x: player.move.x,
+      y: player.move.y + PLAYER.eyeHeight,
+      z: player.move.z,
+    };
+    const id = this.nextGrenadeId++;
+    this.grenades.set(id, createGrenade(id, player.id, origin, yaw, pitch));
+
+    const dir = shotDirection(yaw, pitch);
+    this.events.push({
+      k: 'shot',
+      id: player.id,
+      w: spec.index,
+      ox: r2(origin.x),
+      oy: r2(origin.y),
+      oz: r2(origin.z),
+      ex: r2(origin.x + dir.x * 2),
+      ey: r2(origin.y + dir.y * 2),
+      ez: r2(origin.z + dir.z * 2),
+    });
+  }
+
+  private tickGrenades(dt: number): void {
+    for (const [id, grenade] of this.grenades) {
+      const result = stepGrenade(grenade, dt, this.city.colliders);
+      if (!result.exploded) continue;
+      this.grenades.delete(id);
+      this.explodeGrenade(grenade);
+    }
+  }
+
+  private explodeGrenade(grenade: GrenadeState): void {
+    const now = this.now();
+    const attacker = this.players.get(grenade.ownerId) ?? null;
+    const weapon = WEAPONS.grenade.index;
+    this.events.push({
+      k: 'explode',
+      id: grenade.id,
+      x: r2(grenade.x),
+      y: r2(grenade.y),
+      z: r2(grenade.z),
+    });
+    this.civilians.alertExplosion(grenade.x, grenade.z, now);
+
+    for (const victim of this.players.values()) {
+      if (victim.dead) continue;
+      const dx = victim.move.x - grenade.x;
+      const dy = victim.move.y + PLAYER.height * 0.5 - grenade.y;
+      const dz = victim.move.z - grenade.z;
+      const dmg = grenadeExplosionDamage(Math.hypot(dx, dy, dz));
+      if (dmg <= 0) continue;
+      if (attacker && attacker.id !== victim.id) {
+        this.damage(attacker, victim, dmg, weapon);
+      } else {
+        this.damageFromCop(-grenade.id, victim, dmg, weapon);
+      }
+    }
+
+    if (!attacker) return;
+    const radius = GRENADE.radius;
+    const radiusSq = radius * radius;
+
+    for (const cop of this.police.cops.values()) {
+      if (cop.dead) continue;
+      const dmg = grenadeExplosionDamage(
+        Math.hypot(cop.move.x - grenade.x, cop.move.y + 1 - grenade.y, cop.move.z - grenade.z),
+      );
+      if (dmg <= 0) continue;
+      this.addWanted(attacker, 1, false);
+      this.police.damageCop(cop.id, dmg, attacker, weapon, now, this);
+    }
+
+    for (const civ of this.civilians.civilians.values()) {
+      if (civ.dead) continue;
+      const dmg = grenadeExplosionDamage(
+        Math.hypot(civ.move.x - grenade.x, civ.move.y + 1 - grenade.y, civ.move.z - grenade.z),
+      );
+      if (dmg <= 0) continue;
+      this.civilians.damageCivilian(civ.id, dmg, attacker, weapon, now, this);
+    }
+
+    for (const vehicle of this.vehicles.values()) {
+      if (vehicle.wrecked) continue;
+      if (dist2XZ(grenade.x, grenade.z, vehicle.car.x, vehicle.car.z) > radiusSq) continue;
+      this.damageVehicle(vehicle, GRENADE.vehicleDamage, attacker, now);
+    }
+  }
+
 
   addWanted(player: ServerPlayer, minStars: number, increment: boolean): void {
     const next = increment
@@ -819,8 +1036,9 @@ export class GameRoom {
         this.notify(player.id, `Đã hồi đầy máu (-$${price})`, 'ok');
         break;
       }
+      case 'smg':
       case 'shotgun':
-      case 'rifle': {
+      case 'carbine': {
         if (hasWeapon(player.loadout, item)) {
           this.notify(player.id, 'Bạn đã sở hữu khẩu súng này!', 'warn');
           return;
@@ -828,11 +1046,19 @@ export class GameRoom {
         player.money -= price;
         unlockWeapon(player.loadout, item);
         switchWeapon(player.loadout, item);
-        this.notify(
-          player.id,
-          `Đã mua ${item === 'shotgun' ? 'Shotgun' : 'Súng trường'} (-$${price})`,
-          'ok',
-        );
+        this.notify(player.id, `Đã mua ${WEAPONS[item].label} (-$${price})`, 'ok');
+        break;
+      }
+      case 'grenade': {
+        const ammo = player.loadout.ammo.grenade;
+        const owned = hasWeapon(player.loadout, 'grenade');
+        if (owned && ammo.mag >= GRENADE.maxCarry) {
+          this.notify(player.id, 'Bạn đã mang đủ lựu đạn!', 'warn');
+          return;
+        }
+        player.money -= price;
+        unlockWeapon(player.loadout, 'grenade');
+        this.notify(player.id, `Đã mua Lựu đạn x${GRENADE.maxCarry} (-$${price})`, 'ok');
         break;
       }
       case 'ammo': {
@@ -1028,6 +1254,7 @@ export class GameRoom {
     this.traffic.tick(dt, now, this);
     this.missions.tick(dt, now, this);
     this.freemodeEvents.tick(dt, now, this);
+    this.tickGrenades(dt);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
       for (const [key, until] of this.ramCooldowns) {
@@ -1272,6 +1499,7 @@ export class GameRoom {
     player.dead = false;
     player.respawnAt = 0;
     player.loadout = createLoadout(player.loadout.unlocked);
+    player.nextGrenadeAt = 0;
     player.move = createPlayerState(spawn.x, spawn.z, player.move.yaw);
     player.seat = -1;
     player.budget = 1;
@@ -1409,6 +1637,17 @@ export class GameRoom {
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);
     const civilians: CivilianRow[] = this.civilians.rowsFor(px, pz);
+    const grenades: GrenadeRow[] = [];
+    for (const grenade of this.grenades.values()) {
+      if (dist2XZ(px, pz, grenade.x, grenade.z) > INTEREST_RADIUS_SQ) continue;
+      grenades.push([
+        grenade.id,
+        r2(grenade.x),
+        r2(grenade.y),
+        r2(grenade.z),
+        r2(grenade.fuseRemaining),
+      ]);
+    }
     const event = this.freemodeEvents.snapshotFor(player.id, this);
     const snap: SnapshotMessage = {
       t: 'snap',
@@ -1422,6 +1661,7 @@ export class GameRoom {
     };
     if (police.length > 0) snap.police = police;
     if (civilians.length > 0) snap.civilians = civilians;
+    if (grenades.length > 0) snap.g = grenades;
     if (event) snap.event = event;
     return snap;
   }

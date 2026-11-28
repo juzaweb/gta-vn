@@ -14,6 +14,7 @@ export class InputManager {
   private interactQueued = false;
   private lightsQueued = false;
   private radioQueued = false;
+  private grenadeQueued = false;
   private weaponQueued: number | null = null;
   private clickQueued = false;
   private mouseDx = 0;
@@ -70,10 +71,13 @@ export class InputManager {
     if (event.code === 'KeyE' && !event.repeat) this.interactQueued = true;
     if (event.code === 'KeyL' && !event.repeat) this.lightsQueued = true;
     if (event.code === 'KeyN' && !event.repeat) this.radioQueued = true;
+    if (event.code === 'KeyG' && !event.repeat) this.grenadeQueued = true;
     if (event.code === 'Digit1') this.weaponQueued = 0;
     if (event.code === 'Digit2') this.weaponQueued = 1;
     if (event.code === 'Digit3') this.weaponQueued = 2;
     if (event.code === 'Digit4') this.weaponQueued = 3;
+    if (event.code === 'Digit5') this.weaponQueued = 4;
+    if (event.code === 'Digit6') this.weaponQueued = 5;
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
@@ -137,6 +141,7 @@ export class InputManager {
       this.interactQueued = false;
       this.lightsQueued = false;
       this.radioQueued = false;
+      this.grenadeQueued = false;
       this.weaponQueued = null;
     }
   }
@@ -199,6 +204,12 @@ export class InputManager {
   consumeRadio(): boolean {
     const value = this.radioQueued;
     this.radioQueued = false;
+    return value;
+  }
+
+  consumeGrenadeThrow(): boolean {
+    const value = this.grenadeQueued;
+    this.grenadeQueued = false;
     return value;
   }
 

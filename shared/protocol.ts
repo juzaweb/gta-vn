@@ -57,7 +57,14 @@ export interface InteractMessage {
   t: 'interact';
 }
 
-export type ShopItem = 'shotgun' | 'rifle' | 'armor' | 'ammo' | 'heal';
+export type ShopItem =
+  | 'smg'
+  | 'shotgun'
+  | 'carbine'
+  | 'grenade'
+  | 'armor'
+  | 'ammo'
+  | 'heal';
 
 export interface ShopMessage {
   t: 'shop';
@@ -113,6 +120,8 @@ export type VehicleRow = [
 ];
 export type PoliceRow = [number, number, number, number, number, number, number, number];
 export type CivilianRow = [number, number, number, number, number, number];
+/** `[id, x, y, z, fuseRemaining]` */
+export type GrenadeRow = [number, number, number, number, number];
 
 export interface MissionSnapshot {
   kind: 'robbery' | 'delivery';
@@ -195,6 +204,8 @@ export interface SnapshotMessage {
   v: VehicleRow[];
   police?: PoliceRow[];
   civilians?: CivilianRow[];
+  /** In-flight grenades visible around the player. */
+  g?: GrenadeRow[];
   event?: FreemodeEventState;
   ev: GameEvent[];
   /** World clock (0..1) so every client renders the same sky. */
@@ -381,8 +392,10 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: 'interact' } };
     case 'shop': {
       if (
+        msg.item !== 'smg' &&
         msg.item !== 'shotgun' &&
-        msg.item !== 'rifle' &&
+        msg.item !== 'carbine' &&
+        msg.item !== 'grenade' &&
         msg.item !== 'armor' &&
         msg.item !== 'ammo' &&
         msg.item !== 'heal'

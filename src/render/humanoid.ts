@@ -15,7 +15,8 @@ export class Humanoid {
   private readonly armRight: THREE.Group;
   private readonly legLeft: THREE.Group;
   private readonly legRight: THREE.Group;
-  private readonly weapon: THREE.Mesh;
+  private readonly weapons: THREE.Group[] = [];
+  private weaponIndex = 1;
   private readonly nameSprite: THREE.Sprite;
   private nameCanvas: HTMLCanvasElement;
   private nameTexture: THREE.CanvasTexture;
@@ -43,13 +44,7 @@ export class Humanoid {
     this.armLeft = this.limb(-0.33, 1.46, 0.14, 0.58, 0.16, jacketMaterial, skinMaterial);
     this.armRight = this.limb(0.33, 1.46, 0.14, 0.58, 0.16, jacketMaterial, skinMaterial);
 
-    this.weapon = new THREE.Mesh(
-      this.geometry(new THREE.BoxGeometry(0.07, 0.1, 0.52)),
-      this.material(0x23262b),
-    );
-    this.weapon.position.set(0.02, -0.5, -0.16);
-    this.weapon.castShadow = true;
-    this.armRight.add(this.weapon);
+    this.buildWeapons();
 
     this.nameCanvas = document.createElement('canvas');
     this.nameCanvas.width = 256;
@@ -154,10 +149,119 @@ export class Humanoid {
     this.body.add(capBrim, badge);
   }
 
+  private buildWeapons(): void {
+    const metal = this.material(0x23262b);
+    const wood = this.material(0x8a5a2b);
+    const steel = this.material(0x555b63);
+    const olive = this.material(0x4a5a32);
+
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      group.position.set(0.02, -0.5, -0.16);
+      group.visible = false;
+      this.armRight.add(group);
+      this.weapons.push(group);
+    }
+
+    const bat = this.weapons[0];
+    const batMesh = new THREE.Mesh(
+      this.geometry(new THREE.CylinderGeometry(0.035, 0.055, 0.95, 8)),
+      wood,
+    );
+    batMesh.rotation.x = Math.PI / 2;
+    batMesh.position.z = -0.34;
+    batMesh.castShadow = true;
+    bat.add(batMesh);
+
+    const pistol = this.weapons[1];
+    const pistolBody = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.07, 0.1, 0.34)),
+      metal,
+    );
+    pistolBody.position.z = -0.12;
+    pistolBody.castShadow = true;
+    const pistolGrip = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.06, 0.14, 0.08)),
+      steel,
+    );
+    pistolGrip.position.set(0, -0.09, 0.02);
+    pistolGrip.rotation.x = -0.25;
+    pistolGrip.castShadow = true;
+    pistol.add(pistolBody, pistolGrip);
+
+    const smg = this.weapons[2];
+    const smgBody = new THREE.Mesh(this.geometry(new THREE.BoxGeometry(0.08, 0.12, 0.5)), metal);
+    smgBody.position.z = -0.22;
+    smgBody.castShadow = true;
+    const smgMag = new THREE.Mesh(this.geometry(new THREE.BoxGeometry(0.05, 0.18, 0.09)), steel);
+    smgMag.position.set(0, -0.12, -0.12);
+    smgMag.castShadow = true;
+    smg.add(smgBody, smgMag);
+
+    const shotgun = this.weapons[3];
+    const shotgunBody = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.09, 0.11, 0.55)),
+      wood,
+    );
+    shotgunBody.position.z = -0.2;
+    shotgunBody.castShadow = true;
+    const barrelLeft = new THREE.Mesh(
+      this.geometry(new THREE.CylinderGeometry(0.028, 0.028, 0.62, 8)),
+      metal,
+    );
+    barrelLeft.rotation.x = Math.PI / 2;
+    barrelLeft.position.set(-0.03, 0.015, -0.5);
+    barrelLeft.castShadow = true;
+    const barrelRight = barrelLeft.clone();
+    barrelRight.position.x = 0.03;
+    shotgun.add(shotgunBody, barrelLeft, barrelRight);
+
+    const carbine = this.weapons[4];
+    const carbineBody = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.07, 0.1, 0.55)),
+      metal,
+    );
+    carbineBody.position.z = -0.24;
+    carbineBody.castShadow = true;
+    const carbineBarrel = new THREE.Mesh(
+      this.geometry(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 8)),
+      steel,
+    );
+    carbineBarrel.rotation.x = Math.PI / 2;
+    carbineBarrel.position.z = -0.66;
+    carbineBarrel.castShadow = true;
+    const carbineMag = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.055, 0.2, 0.09)),
+      steel,
+    );
+    carbineMag.position.set(0, -0.13, -0.16);
+    carbineMag.rotation.x = 0.32;
+    carbineMag.castShadow = true;
+    carbine.add(carbineBody, carbineBarrel, carbineMag);
+
+    const grenade = this.weapons[5];
+    const grenadeBody = new THREE.Mesh(
+      this.geometry(new THREE.SphereGeometry(0.085, 10, 8)),
+      olive,
+    );
+    grenadeBody.position.set(0.02, -0.03, -0.04);
+    grenadeBody.castShadow = true;
+    const grenadeCap = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.05, 0.05, 0.05)),
+      metal,
+    );
+    grenadeCap.position.set(0.02, 0.06, -0.04);
+    grenadeCap.castShadow = true;
+    grenade.add(grenadeBody, grenadeCap);
+
+    this.setWeapon(this.weaponIndex);
+  }
+
   setWeapon(index: number): void {
-    const scales = [0.75, 1.15, 1.35, 1.48];
-    this.weapon.scale.z = scales[index] ?? 0.75;
-    this.weapon.visible = !this.dead;
+    this.weaponIndex = index;
+    for (let i = 0; i < this.weapons.length; i++) {
+      this.weapons[i].visible = !this.dead && i === index;
+    }
   }
 
   setName(name: string): void {
@@ -217,12 +321,12 @@ export class Humanoid {
       this.body.rotation.z = Math.PI / 2;
       this.body.position.y = 0.22;
       this.nameSprite.visible = false;
-      this.weapon.visible = false;
+      for (const weapon of this.weapons) weapon.visible = false;
     } else {
       this.body.rotation.z = 0;
       this.body.position.y = 0;
       this.nameSprite.visible = true;
-      this.setWeapon(0);
+      this.setWeapon(this.weaponIndex);
     }
   }
 

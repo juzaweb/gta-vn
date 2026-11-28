@@ -108,6 +108,7 @@ export class Game {
   private accumulator = 0;
   private inputSeq = 0;
   private nextShotAt = 0;
+  private throwQueued = false;
   private carYawVisual = 0;
   private wasDead = false;
   private worldTime = TIME_CYCLE.startTime;
@@ -325,8 +326,10 @@ export class Game {
       this.input.consumeReload();
       this.input.consumeInteract();
       this.input.consumeLights();
+      this.input.consumeGrenadeThrow();
       this.input.takeWeapon();
       this.input.consumeClick();
+      this.throwQueued = false;
     }
 
     const inVehicle = (self?.inVehicle ?? 0) !== 0;
@@ -446,6 +449,10 @@ export class Game {
     this.syncPolice(dt, nowMs);
     this.syncCivilians(dt, nowMs);
     this.syncVehicles(dt, nowMs);
+    this.effects.syncGrenades(
+      this.timeline.latest ? [...this.timeline.latest.grenades.values()] : [],
+      dt,
+    );
     if ((self?.inVehicle ?? 0) === 0 || (self?.seat ?? 0) > 0) this.sceneBundle.setHeadlights(null);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
@@ -474,7 +481,11 @@ export class Game {
     const jump = this.input.consumeJump();
     const boostDown = this.input.isBoostDown();
 
-    const requestedWeapon = this.input.takeWeapon();
+    let requestedWeapon = this.input.takeWeapon();
+    if (this.input.consumeGrenadeThrow()) this.throwQueued = true;
+    if (this.throwQueued && (self.weaponsMask & (1 << WEAPONS.grenade.index)) !== 0) {
+      requestedWeapon = WEAPONS.grenade.index;
+    }
     const weaponAllowed =
       !inVehicle ||
       (requestedWeapon !== null && DRIVEBY_WEAPONS.includes(WEAPON_BY_INDEX[requestedWeapon]));
@@ -539,6 +550,15 @@ export class Game {
     if (this.input.consumeRadio() && self.inVehicle !== 0) {
       this.cycleRadio();
     }
+    if (this.throwQueued) {
+      this.throwQueued = false;
+      const unlocked = (self.weaponsMask & (1 << WEAPONS.grenade.index)) !== 0;
+      if (unlocked && self.inVehicle === 0 && self.reloadIn <= 0 && nowMs >= this.nextShotAt) {
+        this.nextShotAt = nowMs + WEAPONS.grenade.fireInterval * 1000;
+        this.net.sendShoot(this.camera.yaw, this.camera.pitch);
+        this.audio.grenadeThrow();
+      }
+    }
     this.updateFiring(nowMs, self);
   }
 
@@ -563,6 +583,11 @@ export class Game {
 
     this.nextShotAt = nowMs + spec.fireInterval * 1000;
     this.net.sendShoot(this.camera.yaw, this.camera.pitch);
+
+    if (weaponId === 'bat' || weaponId === 'grenade') {
+      this.audio.shoot(spec.index, 1);
+      return;
+    }
 
     const cosPitch = Math.cos(this.camera.pitch);
     const dirX = -Math.sin(this.camera.yaw) * cosPitch;
@@ -943,7 +968,9 @@ export class Game {
       this.fpsTimer = 0;
     }
 
-    const spec = WEAPONS[WEAPON_BY_INDEX[self?.weapon ?? 0] ?? 'pistol'];
+    const weapon = WEAPON_BY_INDEX[self?.weapon ?? WEAPONS.pistol.index] ?? 'pistol';
+    const spec = WEAPONS[weapon];
+    const ammoMode = weapon === 'bat' ? 'melee' : weapon === 'grenade' ? 'grenade' : 'gun';
     const inVehicleId = self?.inVehicle ?? 0;
     const vehicleRow = this.selfVehicleRow();
     const vehicleHp = inVehicleId !== 0 ? (vehicleRow?.[8] ?? 100) : 100;
@@ -976,6 +1003,7 @@ export class Game {
       armor: self?.armor ?? 0,
       money: self?.money ?? 0,
       weaponLabel: inVehicleId !== 0 && !driveBy ? 'Trong xe' : spec.label,
+      ammoMode,
       mag: self?.mag ?? 0,
       reserve: self?.reserve ?? 0,
       reloading: (self?.reloadIn ?? 0) > 0,
@@ -1060,11 +1088,14 @@ export class Game {
           break;
         }
         case 'shot': {
-          this.effects.tracer(
-            { x: event.ox, y: event.oy, z: event.oz },
-            { x: event.ex, y: event.ey, z: event.ez },
-          );
-          this.effects.impact(event.ex, event.ey, event.ez, false);
+          const weapon = WEAPON_BY_INDEX[event.w];
+          if (weapon !== 'bat' && weapon !== 'grenade') {
+            this.effects.tracer(
+              { x: event.ox, y: event.oy, z: event.oz },
+              { x: event.ex, y: event.ey, z: event.ez },
+            );
+            this.effects.impact(event.ex, event.ey, event.ez, false);
+          }
           const distance = Math.hypot(event.ox - this.visual.x, event.oz - this.visual.z);
           if (distance < 95) {
             this.audio.shoot(event.w, Math.max(0.06, 1 - distance / 95));

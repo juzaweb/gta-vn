@@ -30,17 +30,17 @@ Làm phong phú trải nghiệm chiến đấu PvP và chống cảnh sát trong
    - `src/game/audio.ts`: tổng hợp âm thanh tiếng nổ `shotgun` trầm dày, tiếng `carbine` đanh, tiếng rút chốt/nảy lựu đạn và tiếng vung gậy `bat`.
 
 ## Task list
-- [ ] **P1 — Shared Weapon Specs, Grenade Physics & Protocol**:
+- [x] **P1 — Shared Weapon Specs, Grenade Physics & Protocol**:
   - Cập nhật `shared/config.ts`: mở rộng `WeaponId`, `WEAPONS`, `WEAPON_ORDER`, `WEAPON_BY_INDEX`, và thêm `GRENADE` constants.
   - Tạo `shared/sim/grenade.ts`: hàm `stepGrenade(g, dt, colliders)` xử lý trọng lực, nảy tường/mặt đất (`y = 0.15`), và hàm tính sát thương AoE theo khoảng cách.
   - Cập nhật `shared/protocol.ts`: thêm `GrenadeRow` vào `SnapshotMessage` và hỗ trợ `weapon` index `0..5`.
-- [ ] **P2 — Server Multi-Pellet, Melee & Grenade Loop**:
+- [x] **P2 — Server Multi-Pellet, Melee & Grenade Loop**:
   - Cập nhật `server/room.ts`: xử lý bắn nhiều `pellets` (Shotgun), kiểm tra cận chiến hình nón/ray ngắn cho `bat`, spawn & cập nhật `ServerGrenade` mỗi tick, áp dụng AoE damage lên người chơi, police, civilian và xe cộ khi nổ.
-- [ ] **P3 — Client Weapon Switching, 3D Models, HUD & Audio**:
+- [x] **P3 — Client Weapon Switching, 3D Models, HUD & Audio**:
   - `src/game/input.ts` & `src/game/game.ts`: phím `1–6` đổi vũ khí, phím `G` ném nhanh lựu đạn, giữ chuột để bắn tự động cho `carbine`/`smg`.
   - `src/render/humanoid.ts` & `src/render/effects.ts`: render model vũ khí mới trên tay nhân vật và render lựu đạn đang bay.
   - `src/ui/hud.ts` & `src/game/audio.ts`: hiển thị icon/tên vũ khí + số lựu đạn trên HUD, thêm âm thanh bắn Shotgun/Carbine/Bat.
-- [ ] **P4 — Testing & Verification**:
+- [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/sim.test.ts`: kiểm tra `stepGrenade` nảy mặt đất/tường, `createLoadout()` với vũ khí mới, và tính sát thương AoE.
   - Integration test trong `tests/server.test.ts`: bắn `shotgun` gây multi-pellet hit, ném `grenade` phát nổ gây sát thương AoE lên mục tiêu và xe.
   - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.

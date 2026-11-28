@@ -18,7 +18,12 @@ import {
   unlockWeapon,
 } from '../shared/sim/combat';
 import { SpatialHash } from '../shared/sim/spatial';
-import { WEAPONS } from '../shared/config';
+import { GRENADE, WEAPON_BY_INDEX, WEAPON_ORDER, WEAPONS } from '../shared/config';
+import {
+  createGrenade,
+  grenadeExplosionDamage,
+  stepGrenade,
+} from '../shared/sim/grenade';
 
 const DT = 1 / 30;
 
@@ -310,8 +315,74 @@ describe('weapon loadout', () => {
   });
 });
 
-describe('spatial hash', () => {
-  it('returns only nearby entities', () => {
+describe('grenade simulation', () => {
+  it('settles on the ground after bouncing', () => {
+    const grenade = createGrenade(1, 1, { x: 0, y: 5, z: 0 }, 0, 0);
+    grenade.vx = 0;
+    grenade.vy = 0;
+    grenade.vz = 0;
+    for (let i = 0; i < 150; i++) stepGrenade(grenade, 1 / 60, []);
+    expect(grenade.y).toBeCloseTo(GRENADE.groundY, 2);
+    expect(grenade.vy).toBe(0);
+  });
+
+  it('bounces off a wall and does not tunnel through it at high speed', () => {
+    const wall = makeAabb(0, -2, 6, 1, 10);
+    const grenade = createGrenade(1, 1, { x: 0, y: 1, z: 0 }, 0, 0);
+    grenade.vx = 0;
+    grenade.vy = 0;
+    grenade.vz = -60;
+    stepGrenade(grenade, 1 / 20, [wall]);
+    expect(grenade.z).toBeGreaterThan(wall.minZ);
+    expect(grenade.vz).toBeGreaterThan(0);
+  });
+
+  it('is deterministic for identical inputs', () => {
+    const a = createGrenade(1, 1, { x: 0, y: 3, z: 0 }, 0.4, 0.2);
+    const b = createGrenade(1, 1, { x: 0, y: 3, z: 0 }, 0.4, 0.2);
+    for (let i = 0; i < 20; i++) {
+      stepGrenade(a, 1 / 30, []);
+      stepGrenade(b, 1 / 30, []);
+    }
+    expect(a).toEqual(b);
+  });
+
+  it('applies linear AoE falloff and reports detonation time', () => {
+    expect(grenadeExplosionDamage(0)).toBe(GRENADE.maxDamage);
+    expect(grenadeExplosionDamage(GRENADE.radius / 2)).toBeCloseTo(GRENADE.maxDamage / 2, 5);
+    expect(grenadeExplosionDamage(GRENADE.radius)).toBe(0);
+    expect(grenadeExplosionDamage(50)).toBe(0);
+
+    const grenade = createGrenade(1, 1, { x: 0, y: 1, z: 0 }, 0, 0);
+    expect(stepGrenade(grenade, GRENADE.fuseSec + 0.01, []).exploded).toBe(true);
+  });
+});
+
+describe('weapon catalog', () => {
+  it('keeps weapon ids, order and indexes consistent', () => {
+    expect(WEAPON_ORDER).toHaveLength(6);
+    expect(WEAPON_BY_INDEX).toEqual(WEAPON_ORDER);
+    WEAPON_ORDER.forEach((id, i) => {
+      expect(WEAPONS[id].index).toBe(i);
+      expect(WEAPON_BY_INDEX[i]).toBe(id);
+    });
+    expect(WEAPONS.grenade.magSize).toBe(GRENADE.maxCarry);
+    expect(WEAPONS.shotgun.pellets).toBe(8);
+
+    const loadout = createLoadout();
+    expect(loadout.current).toBe('pistol');
+    expect(hasWeapon(loadout, 'bat')).toBe(true);
+    expect(hasWeapon(loadout, 'pistol')).toBe(true);
+    expect(hasWeapon(loadout, 'grenade')).toBe(false);
+    unlockWeapon(loadout, 'grenade');
+    expect(loadout.ammo.grenade.mag).toBe(GRENADE.maxCarry);
+    loadout.ammo.grenade.mag = 0;
+    refillAllAmmo(loadout);
+    expect(loadout.ammo.grenade.mag).toBe(0);
+  });
+});
+
+describe('spatial hash', () => {  it('returns only nearby entities', () => {
     const hash = new SpatialHash<{ id: number; x: number; z: number }>(50);
     hash.insert({ id: 1, x: 0, z: 0 }, 0, 0);
     hash.insert({ id: 2, x: 10, z: 10 }, 10, 10);

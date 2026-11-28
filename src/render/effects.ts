@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GRENADE } from '../../shared/config';
+import type { GrenadeRow } from '../../shared/protocol';
 
 interface TracerFx {
   line: THREE.Line;
@@ -13,6 +15,19 @@ interface GlowFx {
   material: THREE.SpriteMaterial;
   life: number;
   maxLife: number;
+}
+
+interface ShockwaveFx {
+  mesh: THREE.Mesh;
+  geometry: THREE.RingGeometry;
+  material: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface GrenadeFx {
+  group: THREE.Group;
+  led: THREE.Mesh;
 }
 
 function createGlowTexture(): THREE.CanvasTexture {
@@ -112,8 +127,15 @@ class RainSystem {
 export class Effects {
   private readonly tracers: TracerFx[] = [];
   private readonly glows: GlowFx[] = [];
+  private readonly waves: ShockwaveFx[] = [];
   private readonly glowTexture: THREE.CanvasTexture;
   private readonly rain: RainSystem;
+  private readonly grenadeVisuals = new Map<number, GrenadeFx>();
+  private readonly grenadeShellGeometry: THREE.SphereGeometry;
+  private readonly grenadeLedGeometry: THREE.SphereGeometry;
+  private readonly grenadeShellMaterial: THREE.MeshStandardMaterial;
+  private readonly grenadeLedMaterial: THREE.MeshBasicMaterial;
+  private grenadeTime = 0;
   private beacon: THREE.Mesh | null = null;
   private beaconRing: THREE.Mesh | null = null;
   private eventBeacon: THREE.Mesh | null = null;
@@ -122,6 +144,45 @@ export class Effects {
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
     this.rain = new RainSystem(scene);
+    this.grenadeShellGeometry = new THREE.SphereGeometry(0.13, 10, 8);
+    this.grenadeLedGeometry = new THREE.SphereGeometry(0.045, 6, 5);
+    this.grenadeShellMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3f4a2a,
+      roughness: 0.7,
+      metalness: 0.15,
+    });
+    this.grenadeLedMaterial = new THREE.MeshBasicMaterial({ color: 0xff2d2d });
+  }
+
+  syncGrenades(rows: readonly GrenadeRow[], dt: number): void {
+    this.grenadeTime += dt;
+    const seen = new Set<number>();
+    for (const row of rows) {
+      const id = row[0];
+      seen.add(id);
+      let fx = this.grenadeVisuals.get(id);
+      if (!fx) {
+        const group = new THREE.Group();
+        const shell = new THREE.Mesh(this.grenadeShellGeometry, this.grenadeShellMaterial);
+        shell.castShadow = true;
+        const led = new THREE.Mesh(this.grenadeLedGeometry, this.grenadeLedMaterial);
+        led.position.set(0, 0.11, 0);
+        group.add(shell, led);
+        this.scene.add(group);
+        fx = { group, led };
+        this.grenadeVisuals.set(id, fx);
+      }
+      fx.group.position.set(row[1], row[2], row[3]);
+      fx.group.rotation.x += dt * 7;
+      fx.group.rotation.z += dt * 4;
+      const blinkRate = row[4] < 1 ? 16 : 6;
+      fx.led.visible = Math.floor(this.grenadeTime * blinkRate + id) % 2 === 0;
+    }
+    for (const [id, fx] of this.grenadeVisuals) {
+      if (seen.has(id)) continue;
+      this.scene.remove(fx.group);
+      this.grenadeVisuals.delete(id);
+    }
   }
 
   setRain(enabled: boolean): void {
@@ -254,6 +315,23 @@ export class Effects {
     this.glow(x, y + 0.6, z, 0xfff0a0, 2.4, 0.26);
     this.glow(x, y + 0.9, z, 0xff6e1a, 4.2, 0.48);
     this.glow(x, y + 1.4, z, 0x2d3036, 5.2, 0.95, THREE.NormalBlending);
+    this.shockwave(x, y, z);
+  }
+
+  private shockwave(x: number, y: number, z: number): void {
+    const geometry = new THREE.RingGeometry(0.9, 1.0, 36);
+    geometry.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xffc46b,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y + 0.08, z);
+    this.scene.add(mesh);
+    this.waves.push({ mesh, geometry, material, life: 0.5, maxLife: 0.5 });
   }
 
   private glow(
@@ -306,6 +384,20 @@ export class Effects {
         this.glows.splice(i, 1);
       }
     }
+
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const wave = this.waves[i];
+      wave.life -= dt;
+      const t = 1 - Math.max(0, wave.life / wave.maxLife);
+      wave.mesh.scale.setScalar(1 + t * GRENADE.radius);
+      wave.material.opacity = Math.max(0, wave.life / wave.maxLife) * 0.85;
+      if (wave.life <= 0) {
+        this.scene.remove(wave.mesh);
+        wave.geometry.dispose();
+        wave.material.dispose();
+        this.waves.splice(i, 1);
+      }
+    }
   }
 
   clear(): void {
@@ -321,6 +413,18 @@ export class Effects {
     }
     this.tracers.length = 0;
     this.glows.length = 0;
+    for (const wave of this.waves) {
+      this.scene.remove(wave.mesh);
+      wave.geometry.dispose();
+      wave.material.dispose();
+    }
+    this.waves.length = 0;
+    for (const fx of this.grenadeVisuals.values()) this.scene.remove(fx.group);
+    this.grenadeVisuals.clear();
+    this.grenadeShellGeometry.dispose();
+    this.grenadeLedGeometry.dispose();
+    this.grenadeShellMaterial.dispose();
+    this.grenadeLedMaterial.dispose();
     if (this.beacon) {
       this.scene.remove(this.beacon);
       this.beacon.geometry.dispose();

@@ -1,4 +1,4 @@
-import { SHOP_PRICES } from '../../shared/config';
+import { SHOP_PRICES, WEAPONS } from '../../shared/config';
 import type { ShopItem } from '../../shared/protocol';
 
 export interface ShopCallbacks {
@@ -17,9 +17,11 @@ interface ShopEntry {
 const ITEMS: ShopEntry[] = [
   { key: '1', item: 'armor', title: 'Giáp chống đạn', desc: '+100 Armor hấp thụ sát thương', price: SHOP_PRICES.armor },
   { key: '2', item: 'heal', title: 'Túi sơ cứu (Medkit)', desc: 'Hồi đầy 100 HP', price: SHOP_PRICES.heal },
-  { key: '3', item: 'shotgun', title: 'Súng Shotgun (phím 3)', desc: '6 viên đạn chùm tầm gần', price: SHOP_PRICES.shotgun },
-  { key: '4', item: 'rifle', title: 'Súng Trường Rifle (phím 4)', desc: 'Tự động tầm xa, chính xác', price: SHOP_PRICES.rifle },
-  { key: '5', item: 'ammo', title: 'Nạp đầy đạn', desc: 'Đầy băng & dự trữ mọi súng', price: SHOP_PRICES.ammo },
+  { key: '3', item: 'smg', title: 'Tiểu liên SMG (phím 3)', desc: 'Bắn tự động, tốc độ cao', price: SHOP_PRICES.smg },
+  { key: '4', item: 'shotgun', title: 'Súng hoa cải Shotgun (phím 4)', desc: '8 viên đạn chùm tầm gần', price: SHOP_PRICES.shotgun },
+  { key: '5', item: 'carbine', title: 'Súng trường Carbine (phím 5)', desc: 'Tự động tầm xa, chính xác', price: SHOP_PRICES.carbine },
+  { key: '6', item: 'grenade', title: 'Lựu đạn (phím 6 / G)', desc: 'Nạp đủ 5 quả lựu đạn nổ', price: SHOP_PRICES.grenade },
+  { key: '7', item: 'ammo', title: 'Nạp đầy đạn', desc: 'Đầy băng & dự trữ mọi súng', price: SHOP_PRICES.ammo },
 ];
 
 export class ShopUI {
@@ -39,7 +41,7 @@ export class ShopUI {
         <div class="shop-header">
           <div>
             <div class="shop-title">AMMU-NATION</div>
-            <div class="shop-sub">Nhấn phím 1–5 hoặc click để mua · Esc / E để đóng</div>
+            <div class="shop-sub">Nhấn phím 1–7 hoặc click để mua · Esc / E để đóng</div>
           </div>
           <div class="shop-money" data-el="shop-money">$0</div>
         </div>
@@ -110,8 +112,9 @@ export class ShopUI {
       if (!btn) continue;
       let owned = false;
       let maxed = false;
-      if (entry.item === 'shotgun') owned = (weaponsMask & (1 << 2)) !== 0;
-      if (entry.item === 'rifle') owned = (weaponsMask & (1 << 3)) !== 0;
+      if (entry.item === 'smg' || entry.item === 'shotgun' || entry.item === 'carbine') {
+        owned = (weaponsMask & (1 << WEAPONS[entry.item].index)) !== 0;
+      }
       if (entry.item === 'armor') maxed = armor >= 100;
       if (entry.item === 'heal') maxed = hp >= 100;
 

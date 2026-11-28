@@ -3,6 +3,7 @@ import { angleLerp, clamp, lerp } from '../../shared/math';
 import type {
   CivilianRow,
   GameEvent,
+  GrenadeRow,
   PlayerRow,
   PoliceRow,
   SelfSnapshot,
@@ -20,6 +21,7 @@ export interface SnapshotView {
   vehicles: Map<number, VehicleRow>;
   police: Map<number, PoliceRow>;
   civilians: Map<number, CivilianRow>;
+  grenades: Map<number, GrenadeRow>;
   events: GameEvent[];
 }
 
@@ -134,6 +136,7 @@ export class SnapshotTimeline {
       vehicles: new Map(message.v.map((row) => [row[0], row])),
       police: new Map((message.police ?? []).map((row) => [row[0], row])),
       civilians: new Map((message.civilians ?? []).map((row) => [row[0], row])),
+      grenades: new Map((message.g ?? []).map((row) => [row[0], row])),
       events: message.ev,
     };
     this.views.push(view);

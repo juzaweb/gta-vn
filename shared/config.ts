@@ -55,7 +55,7 @@ export const PLAYER = {
   enterVehicleDistance: 4,
 } as const;
 
-export type WeaponId = 'pistol' | 'smg' | 'shotgun' | 'rifle';
+export type WeaponId = 'bat' | 'pistol' | 'smg' | 'shotgun' | 'carbine' | 'grenade';
 
 export interface WeaponSpec {
   index: number;
@@ -72,8 +72,21 @@ export interface WeaponSpec {
 }
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
-  pistol: {
+  bat: {
     index: 0,
+    label: 'Gậy bóng chày',
+    damage: 38,
+    fireInterval: 0.45,
+    magSize: 1,
+    reserveMax: 0,
+    reloadTime: 0,
+    range: 2.3,
+    spread: 0,
+    pellets: 1,
+    automatic: false,
+  },
+  pistol: {
+    index: 1,
     label: 'Súng lục',
     damage: 24,
     fireInterval: 0.32,
@@ -86,7 +99,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     automatic: false,
   },
   smg: {
-    index: 1,
+    index: 2,
     label: 'Tiểu liên',
     damage: 11,
     fireInterval: 0.085,
@@ -99,20 +112,20 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     automatic: true,
   },
   shotgun: {
-    index: 2,
-    label: 'Shotgun',
-    damage: 16,
+    index: 3,
+    label: 'Súng hoa cải',
+    damage: 11,
     fireInterval: 0.78,
-    magSize: 8,
+    magSize: 6,
     reserveMax: 48,
     reloadTime: 1.8,
-    range: 42,
+    range: 36,
     spread: 0.085,
-    pellets: 6,
+    pellets: 8,
     automatic: false,
   },
-  rifle: {
-    index: 3,
+  carbine: {
+    index: 4,
     label: 'Súng trường',
     damage: 19,
     fireInterval: 0.11,
@@ -120,17 +133,49 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     reserveMax: 180,
     reloadTime: 1.75,
     range: 135,
-    spread: 0.016,
+    spread: 0.014,
     pellets: 1,
     automatic: true,
   },
+  grenade: {
+    index: 5,
+    label: 'Lựu đạn',
+    damage: 110,
+    fireInterval: 1.0,
+    magSize: 5,
+    reserveMax: 0,
+    reloadTime: 0,
+    range: 0,
+    spread: 0,
+    pellets: 1,
+    automatic: false,
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
-export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
+export const WEAPON_ORDER: WeaponId[] = ['bat', 'pistol', 'smg', 'shotgun', 'carbine', 'grenade'];
+export const WEAPON_BY_INDEX: WeaponId[] = ['bat', 'pistol', 'smg', 'shotgun', 'carbine', 'grenade'];
 export const DEFAULT_UNLOCKED_WEAPONS = (1 << 0) | (1 << 1);
 /** Weapons allowed while sitting in a vehicle. */
 export const DRIVEBY_WEAPONS: readonly WeaponId[] = ['pistol', 'smg'];
+
+export const GRENADE = {
+  maxCarry: 5,
+  maxInFlight: 24,
+  fuseSec: 2.2,
+  radius: 7.5,
+  maxDamage: 110,
+  vehicleDamage: 85,
+  fireInterval: 1.0,
+  throwSpeed: 18,
+  throwLift: 0.1,
+  gravity: 20,
+  restitution: 0.45,
+  groundY: 0.15,
+  bodyRadius: 0.12,
+  maxStep: 0.35,
+  sleepSpeed: 1.2,
+  groundFriction: 0.9,
+} as const;
 
 export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police';
 
@@ -368,8 +413,10 @@ export const VEHICLE_DAMAGE = {
 export const SHOP_PRICES = {
   armor: 120,
   heal: 60,
+  smg: 250,
   shotgun: 300,
-  rifle: 450,
+  carbine: 450,
+  grenade: 250,
   ammo: 50,
 } as const;
 

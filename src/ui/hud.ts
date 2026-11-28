@@ -5,6 +5,7 @@ export interface HudState {
   armor: number;
   money: number;
   weaponLabel: string;
+  ammoMode: 'gun' | 'grenade' | 'melee';
   mag: number;
   reserve: number;
   reloading: boolean;
@@ -101,11 +102,11 @@ const TEMPLATE = /* html */ `
         <div class="hud-vehicle-bar"><div class="hud-nitro-fill" data-el="nitro-fill"></div></div>
       </div>
       <div class="hud-weapon" data-el="weapon">Súng lục</div>
-      <div class="hud-ammo"><span data-el="mag">12</span><span class="sep">/</span><span data-el="reserve">48</span></div>
+      <div class="hud-ammo"><span data-el="mag">12</span><span class="sep" data-el="ammo-sep">/</span><span data-el="reserve">48</span></div>
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -168,6 +169,7 @@ export class Hud {
   private readonly deathsEl: HTMLElement;
   private readonly weaponEl: HTMLElement;
   private readonly magEl: HTMLElement;
+  private readonly ammoSep: HTMLElement;
   private readonly reserveEl: HTMLElement;
   private readonly reloadEl: HTMLElement;
   private readonly lockEl: HTMLElement;
@@ -228,6 +230,7 @@ export class Hud {
     this.deathsEl = el(hud, 'deaths');
     this.weaponEl = el(hud, 'weapon');
     this.magEl = el(hud, 'mag');
+    this.ammoSep = el(hud, 'ammo-sep');
     this.reserveEl = el(hud, 'reserve');
     this.reloadEl = el(hud, 'reload');
     this.lockEl = el(hud, 'lock');
@@ -263,8 +266,21 @@ export class Hud {
     this.healthEl.textContent = String(hp);
     this.moneyEl.textContent = `$${state.money.toLocaleString('vi-VN')}`;
     this.weaponEl.textContent = state.weaponLabel;
-    this.magEl.textContent = String(state.mag);
-    this.reserveEl.textContent = String(state.reserve);
+    if (state.ammoMode === 'melee') {
+      this.magEl.textContent = '∞';
+      this.ammoSep.style.display = 'none';
+      this.reserveEl.style.display = 'none';
+    } else if (state.ammoMode === 'grenade') {
+      this.magEl.textContent = String(state.mag);
+      this.ammoSep.style.display = 'none';
+      this.reserveEl.style.display = '';
+      this.reserveEl.textContent = 'quả';
+    } else {
+      this.magEl.textContent = String(state.mag);
+      this.ammoSep.style.display = '';
+      this.reserveEl.style.display = '';
+      this.reserveEl.textContent = String(state.reserve);
+    }
     this.reloadEl.style.opacity = state.reloading ? '1' : '0';
     this.killsEl.textContent = String(state.kills);
     this.deathsEl.textContent = String(state.deaths);

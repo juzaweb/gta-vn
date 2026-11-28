@@ -1,3 +1,5 @@
+import { WEAPONS } from '../../shared/config';
+
 export interface RadioChannelInfo {
   name: string;
 }
@@ -353,20 +355,45 @@ export class GameAudio {
 
   shoot(weaponIndex: number, volume = 1): void {
     if (!this.ctx || !this.master) return;
-    if (weaponIndex === 2) {
-      // Shotgun boom
-      this.noiseBurst(0.24, 650, 0.7, volume * 0.8, 'lowpass');
-      this.tone(130, 38, 0.2, volume * 0.28, 'sawtooth');
+    if (weaponIndex === WEAPONS.bat.index) {
+      this.bat(volume);
       return;
     }
-    if (weaponIndex === 3) {
-      // Rifle punch
+    if (weaponIndex === WEAPONS.grenade.index) {
+      this.grenadeThrow(volume);
+      return;
+    }
+    if (weaponIndex === WEAPONS.shotgun.index) {
+      // Shotgun boom
+      this.noiseBurst(0.26, 620, 0.7, volume * 0.85, 'lowpass');
+      this.tone(120, 34, 0.22, volume * 0.3, 'sawtooth');
+      return;
+    }
+    if (weaponIndex === WEAPONS.carbine.index) {
+      // Carbine punch
       this.noiseBurst(0.11, 1750, 1.0, volume * 0.62);
       this.tone(240, 62, 0.14, volume * 0.18, 'sawtooth');
       return;
     }
-    this.noiseBurst(weaponIndex === 1 ? 0.085 : 0.15, weaponIndex === 1 ? 2100 : 1200, 0.9, volume * 0.5);
-    this.tone(weaponIndex === 1 ? 220 : 170, 55, 0.13, volume * 0.14, 'square');
+    if (weaponIndex === WEAPONS.smg.index) {
+      this.noiseBurst(0.085, 2100, 0.9, volume * 0.5);
+      this.tone(220, 55, 0.13, volume * 0.14, 'square');
+      return;
+    }
+    this.noiseBurst(0.15, 1200, 0.9, volume * 0.5);
+    this.tone(170, 55, 0.13, volume * 0.14, 'square');
+  }
+
+  bat(volume = 1): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(0.12, 850, 1.2, volume * 0.24);
+    this.tone(190, 80, 0.1, volume * 0.08, 'triangle');
+  }
+
+  grenadeThrow(volume = 1): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(0.05, 2600, 1.6, volume * 0.18);
+    this.tone(1200, 1650, 0.07, volume * 0.1, 'square');
   }
 
   cash(): void {

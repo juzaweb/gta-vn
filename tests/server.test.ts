@@ -12,17 +12,20 @@ import {
   TUNING_ARMOR_HP_MULTIPLIER,
   TUNING_COSTS,
   VEHICLES,
+  WEAPONS,
   tuningFlags,
 } from '../shared/config';
 import { GameRoom } from '../server/room';
 import type { PlayerConnection, ServerPlayer } from '../server/room';
 import { ProfileStore } from '../server/persistence';
+import { switchWeapon, unlockWeapon } from '../shared/sim/combat';
 import { createGameServer } from '../server/gameServer';
 import type { GameServer } from '../server/gameServer';
 import type { ServerMessage, SnapshotMessage } from '../shared/protocol';
 
 const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaa';
 const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbb';
+const TOKEN_C = 'cccccccccccccccccccc';
 
 /** A freshly installed kit arrives `installCharge` percent full. */
 function startNitroCharge(): number {
@@ -52,7 +55,7 @@ function inputFor(seq: number, overrides: Record<string, unknown> = {}) {
     throttle: 0,
     steer: 0,
     handbrake: false,
-    weapon: 0,
+    weapon: WEAPONS.pistol.index,
     lights: false,
     ...overrides,
   };
@@ -459,6 +462,118 @@ describe('game room', () => {
     store.close();
   });
 
+  it('fires every shotgun pellet in a single trigger pull', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 2500;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Shotgunner');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Target');
+    unlockWeapon(shooter.loadout, 'shotgun');
+    switchWeapon(shooter.loadout, 'shotgun');
+
+    shooter.move.yaw = 0;
+    victim.move.x = shooter.move.x;
+    victim.move.z = shooter.move.z - 4;
+    victim.move.yaw = 0;
+
+    const shotsBefore = room.events.filter((event) => event.k === 'shot').length;
+    room.handleShoot(shooter, 0, 0);
+    const shotsAfter = room.events.filter((event) => event.k === 'shot').length;
+    expect(shotsAfter - shotsBefore).toBe(WEAPONS.shotgun.pellets);
+    expect(victim.hp).toBeLessThan(PLAYER.maxHealth - WEAPONS.shotgun.damage * 3);
+    store.close();
+  });
+
+  it('gates bat melee hits by range without consuming ammo', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 2600;
+    const room = new GameRoom(store, () => clock);
+    const attacker = room.addPlayer(fakeConnection([]), TOKEN_A, 'Batter');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Battered');
+    expect(switchWeapon(attacker.loadout, 'bat')).toBe(true);
+
+    attacker.move.yaw = 0;
+    victim.move.x = attacker.move.x;
+    victim.move.z = attacker.move.z - 5;
+    room.handleShoot(attacker, 0, 0);
+    expect(victim.hp).toBe(PLAYER.maxHealth);
+
+    victim.move.z = attacker.move.z - 1.5;
+    attacker.loadout.nextFire = 0;
+    room.handleShoot(attacker, 0, 0);
+    expect(victim.hp).toBe(PLAYER.maxHealth - WEAPONS.bat.damage);
+    expect(attacker.loadout.ammo.bat.mag).toBe(WEAPONS.bat.magSize);
+    store.close();
+  });
+
+  it('enforces the grenade throw interval across weapon switches', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 2650;
+    const room = new GameRoom(store, () => clock);
+    const thrower = room.addPlayer(fakeConnection([]), TOKEN_A, 'Thrower');
+    unlockWeapon(thrower.loadout, 'grenade');
+    switchWeapon(thrower.loadout, 'grenade');
+
+    room.handleShoot(thrower, 0, 0);
+    expect(room.grenades.size).toBe(1);
+    expect(thrower.loadout.ammo.grenade.mag).toBe(WEAPONS.grenade.magSize - 1);
+
+    switchWeapon(thrower.loadout, 'pistol');
+    switchWeapon(thrower.loadout, 'grenade');
+    clock += 0.2;
+    room.handleShoot(thrower, 0, 0);
+    expect(room.grenades.size).toBe(1);
+
+    clock += 1.0;
+    room.handleShoot(thrower, 0, 0);
+    expect(room.grenades.size).toBe(2);
+    store.close();
+  });
+
+  it('detonates a thrown grenade with falloff AoE damage on players and vehicles', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 2700;
+    const room = new GameRoom(store, () => clock);
+    const thrower = room.addPlayer(fakeConnection([]), TOKEN_A, 'Bomber');
+    const near = room.addPlayer(fakeConnection([]), TOKEN_B, 'Near');
+    const far = room.addPlayer(fakeConnection([]), TOKEN_C, 'Far');
+    unlockWeapon(thrower.loadout, 'grenade');
+    switchWeapon(thrower.loadout, 'grenade');
+
+    room.handleShoot(thrower, 0, 0);
+    expect(room.grenades.size).toBe(1);
+    const grenade = [...room.grenades.values()][0];
+    grenade.x = thrower.move.x;
+    grenade.y = 0.15;
+    grenade.z = thrower.move.z - 5;
+    grenade.vx = 0;
+    grenade.vy = 0;
+    grenade.vz = 0;
+    grenade.fuseRemaining = 0.01;
+
+    near.move.x = grenade.x;
+    near.move.z = grenade.z + 1;
+    far.move.x = grenade.x;
+    far.move.z = grenade.z - 6;
+
+    const vehicle = [...room.vehicles.values()][0];
+    vehicle.car.x = grenade.x + 2;
+    vehicle.car.z = grenade.z;
+    vehicle.hp = vehicle.maxHp;
+
+    clock += 0.25;
+    room.tick();
+    expect(room.grenades.size).toBe(0);
+    expect(room.events.some((event) => event.k === 'explode')).toBe(true);
+
+    const nearDamage = PLAYER.maxHealth - near.hp;
+    const farDamage = PLAYER.maxHealth - far.hp;
+    expect(nearDamage).toBeGreaterThan(0);
+    expect(nearDamage).toBeGreaterThan(farDamage);
+    expect(vehicle.hp).toBeLessThan(vehicle.maxHp);
+    store.close();
+  });
+
   it('spawns civilians and traffic, and awards money + wanted on killing a civilian', () => {
     const store = new ProfileStore(':memory:');
     let clock = 4000;
@@ -505,7 +620,7 @@ describe('game room', () => {
     expect(player.money).toBe(880);
 
     room.handleShop(player, 'shotgun');
-    expect(player.loadout.unlocked & (1 << 2)).not.toBe(0);
+    expect(player.loadout.unlocked & (1 << WEAPONS.shotgun.index)).not.toBe(0);
     expect(player.loadout.current).toBe('shotgun');
     expect(player.money).toBe(580);
 
@@ -922,7 +1037,7 @@ describe('game server integration', () => {
         throttle: 0,
         steer: 0,
         handbrake: false,
-        weapon: 0,
+        weapon: WEAPONS.pistol.index,
         lights: false,
       });
     }
