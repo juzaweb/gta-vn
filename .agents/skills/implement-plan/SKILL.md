@@ -3,5 +3,4 @@ name: implement-plan
 description: Thực hiện kế hoạch theo plans
 ---
 
-- Dựa vào `README.md` của game, hãy đưa ra ý tưởng cho tính năng mới hoặc cải thiện game.
-- Hãy tạo `docs/plans` chứa các kế hoạch chi tiết về cách triển khai tính năng mới hoặc cải thiện game đó và thêm vào `TASKS.md` cho plan mới.
+Hãy làm task tiếp theo trong `TASKS.md` và `docs/plans` tương ứng.
