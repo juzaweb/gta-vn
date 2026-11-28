@@ -4,19 +4,21 @@ import {
   INTEREST_RADIUS,
   INTEREST_RADIUS_SQ,
   MAX_PLAYERS,
+  PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
   POLICE,
   PROTOCOL_VERSION,
   RATE_LIMITS,
+  SHOP_PRICES,
   TICK_RATE,
   VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
 } from '../shared/config';
 import type { VehicleType } from '../shared/config';
-import { getCity, isPositionFree } from '../shared/city';
-import type { CityLayout } from '../shared/city';
+import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
+import type { CityLayout, PoiKind, PoiPoint } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
 import type {
   ChatMessage,
@@ -27,23 +29,25 @@ import type {
   RosterEntry,
   SelfSnapshot,
   ServerMessage,
+  ShopItem,
   SnapshotMessage,
   VehicleRow,
   WelcomeMessage,
 } from '../shared/protocol';
 import {
-  applySpread,
-  castShot,
+  castPellets,
   consumeShot,
   createLoadout,
   currentAmmo,
   currentSpec,
+  hasWeapon,
   isReloading,
+  refillAllAmmo,
   reloadRemaining,
-  shotDirection,
   startReload,
   switchWeapon,
   tickWeapon,
+  unlockWeapon,
 } from '../shared/sim/combat';
 import type { Loadout, VehicleTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
@@ -52,6 +56,7 @@ import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import type { CarState } from '../shared/sim/vehicle';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
+import { MissionManager } from './missions';
 import type { ProfileStore } from './persistence';
 import { PoliceManager } from './police';
 import { TrafficManager } from './traffic';
@@ -70,6 +75,7 @@ export interface ServerPlayer {
   conn: PlayerConnection;
   move: PlayerMoveState;
   hp: number;
+  armor: number;
   dead: boolean;
   respawnAt: number;
   loadout: Loadout;
@@ -85,6 +91,8 @@ export interface ServerPlayer {
   wanted: number;
   evadeTimer: number;
   evading: boolean;
+  sprayCooldownUntil: number;
+  sprayStopTime: number;
 }
 
 export interface ServerVehicle {
@@ -94,6 +102,7 @@ export interface ServerVehicle {
   driverId: number | null;
   hp: number;
   maxHp: number;
+  colorSeed?: number;
   wrecked: boolean;
   wreckedAt: number;
   explodeAt: number;
@@ -112,6 +121,7 @@ export class GameRoom {
   readonly police = new PoliceManager();
   readonly civilians = new CivilianManager();
   readonly traffic = new TrafficManager();
+  readonly missions = new MissionManager();
   events: GameEvent[] = [];
   tickCount = 0;
 
@@ -195,9 +205,10 @@ export class GameRoom {
       conn,
       move: createPlayerState(x, z, yaw),
       hp: PLAYER.maxHealth,
+      armor: profile.armor,
       dead: false,
       respawnAt: 0,
-      loadout: createLoadout(),
+      loadout: createLoadout(profile.unlockedWeapons),
       kills: 0,
       deaths: 0,
       vehicleId: null,
@@ -210,6 +221,8 @@ export class GameRoom {
       wanted: 0,
       evadeTimer: 0,
       evading: false,
+      sprayCooldownUntil: 0,
+      sprayStopTime: 0,
     };
 
     this.players.set(player.id, player);
@@ -221,6 +234,7 @@ export class GameRoom {
   removePlayer(id: number, kicked = false): void {
     const player = this.players.get(id);
     if (!player) return;
+    this.missions.removePlayer(id);
     this.releaseVehicle(player);
     this.profiles.save(this.profileOf(player));
     this.players.delete(id);
@@ -331,7 +345,6 @@ export class GameRoom {
       y: player.move.y + PLAYER.eyeHeight,
       z: player.move.z,
     };
-    const dir = applySpread(shotDirection(yaw, pitch), spec.spread);
     const targets = [];
     let nearOtherPlayer = false;
     const nearSq = POLICE.nearShotRadius * POLICE.nearShotRadius;
@@ -368,53 +381,75 @@ export class GameRoom {
       });
     }
 
-    const hit = castShot(
+    const hits = castPellets(
       origin,
-      dir,
-      spec.range,
+      yaw,
+      pitch,
+      spec,
       targets,
       this.city.colliders,
       player.id,
       vehicleTargets,
       player.vehicleId ?? 0,
     );
-    this.events.push({
-      k: 'shot',
-      id: player.id,
-      w: spec.index,
-      ox: r2(origin.x),
-      oy: r2(origin.y),
-      oz: r2(origin.z),
-      ex: r2(hit.x),
-      ey: r2(hit.y),
-      ez: r2(hit.z),
-    });
-    if (hit.kind === 'vehicle') {
-      const targetVehicle = this.vehicles.get(hit.targetId);
-      if (targetVehicle) {
-        this.damageVehicle(targetVehicle, spec.damage, player, now);
+
+    const vehicleDmg = new Map<number, number>();
+    const playerDmg = new Map<number, number>();
+    const copDmg = new Map<number, number>();
+    const civDmg = new Map<number, number>();
+    let anyHitEntity = false;
+
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
+      if (i < 3) {
+        this.events.push({
+          k: 'shot',
+          id: player.id,
+          w: spec.index,
+          ox: r2(origin.x),
+          oy: r2(origin.y),
+          oz: r2(origin.z),
+          ex: r2(hit.x),
+          ey: r2(hit.y),
+          ez: r2(hit.z),
+        });
       }
-    } else if (hit.kind === 'player') {
-      if (hit.targetId <= -CIVILIAN_ID_OFFSET) {
-        this.civilians.damageCivilian(
-          -hit.targetId - CIVILIAN_ID_OFFSET,
-          spec.damage,
-          player,
-          spec.index,
-          now,
-          this,
-        );
-      } else if (hit.targetId < 0) {
-        this.addWanted(player, 1, false);
-        this.police.damageCop(-hit.targetId, spec.damage, player, spec.index, now, this);
-      } else {
-        const victim = this.players.get(hit.targetId);
-        if (victim) {
-          this.addWanted(player, 1, false);
-          this.damage(player, victim, spec.damage, spec.index);
+      if (hit.kind === 'vehicle') {
+        anyHitEntity = true;
+        vehicleDmg.set(hit.targetId, (vehicleDmg.get(hit.targetId) ?? 0) + spec.damage);
+      } else if (hit.kind === 'player') {
+        anyHitEntity = true;
+        if (hit.targetId <= -CIVILIAN_ID_OFFSET) {
+          const cid = -hit.targetId - CIVILIAN_ID_OFFSET;
+          civDmg.set(cid, (civDmg.get(cid) ?? 0) + spec.damage);
+        } else if (hit.targetId < 0) {
+          const copId = -hit.targetId;
+          copDmg.set(copId, (copDmg.get(copId) ?? 0) + spec.damage);
+        } else {
+          playerDmg.set(hit.targetId, (playerDmg.get(hit.targetId) ?? 0) + spec.damage);
         }
       }
-    } else if (nearOtherPlayer) {
+    }
+
+    for (const [vid, dmg] of vehicleDmg) {
+      const targetVehicle = this.vehicles.get(vid);
+      if (targetVehicle) this.damageVehicle(targetVehicle, dmg, player, now);
+    }
+    for (const [cid, dmg] of civDmg) {
+      this.civilians.damageCivilian(cid, dmg, player, spec.index, now, this);
+    }
+    for (const [copId, dmg] of copDmg) {
+      this.addWanted(player, 1, false);
+      this.police.damageCop(copId, dmg, player, spec.index, now, this);
+    }
+    for (const [pid, dmg] of playerDmg) {
+      const victim = this.players.get(pid);
+      if (victim) {
+        this.addWanted(player, 1, false);
+        this.damage(player, victim, dmg, spec.index);
+      }
+    }
+    if (!anyHitEntity && nearOtherPlayer) {
       this.addWanted(player, 1, false);
     }
   }
@@ -429,9 +464,26 @@ export class GameRoom {
     player.evadeTimer = POLICE.evadeBaseSec + player.wanted * POLICE.evadePerStarSec;
   }
 
+  notify(playerId: number, text: string, tone: 'ok' | 'warn' | 'bad' = 'ok'): void {
+    this.events.push({ k: 'notice', id: playerId, text, tone });
+  }
+
+  private applyArmorAndHealth(victim: ServerPlayer, amount: number): void {
+    if (amount <= 0) return;
+    let remaining = amount;
+    if (victim.armor > 0) {
+      const absorbed = Math.min(victim.armor, remaining * PLAYER.armorAbsorb);
+      victim.armor = Math.max(0, victim.armor - absorbed);
+      remaining = Math.max(0, remaining - absorbed);
+    }
+    if (remaining > 0) {
+      victim.hp = Math.max(0, victim.hp - remaining);
+    }
+  }
+
   private damage(killer: ServerPlayer, victim: ServerPlayer, amount: number, weapon: number): void {
     if (victim.dead) return;
-    victim.hp = Math.max(0, victim.hp - amount);
+    this.applyArmorAndHealth(victim, amount);
     this.events.push({ k: 'hit', id: killer.id, target: victim.id, dmg: Math.round(amount) });
     if (victim.hp > 0) return;
 
@@ -443,7 +495,7 @@ export class GameRoom {
 
   damageFromCop(copId: number, victim: ServerPlayer, amount: number, weapon: number): void {
     if (victim.dead) return;
-    victim.hp = Math.max(0, victim.hp - amount);
+    this.applyArmorAndHealth(victim, amount);
     this.events.push({ k: 'hit', id: copId, target: victim.id, dmg: Math.round(amount) });
     if (victim.hp > 0) return;
 
@@ -452,9 +504,11 @@ export class GameRoom {
 
   private killPlayer(killerId: number, victim: ServerPlayer, weapon: number): void {
     victim.dead = true;
+    victim.armor = 0;
     victim.respawnAt = this.now() + PLAYER.respawnDelay;
     victim.deaths += 1;
     victim.loadout.reloadEnd = 0;
+    this.missions.onPlayerKilled(victim.id, killerId, this);
     if (victim.wanted > 0) {
       victim.money = Math.max(0, victim.money - POLICE.hospitalFee);
       victim.wanted = 0;
@@ -565,6 +619,125 @@ export class GameRoom {
     startReload(player.loadout, this.now());
   }
 
+  nearestPoi(x: number, z: number, kind?: PoiKind, extraRadius = 0): PoiPoint | null {
+    return findNearestPoi(this.city.pois, x, z, kind, extraRadius);
+  }
+
+  handleInteract(player: ServerPlayer): void {
+    if (player.dead) return;
+    const now = this.now();
+
+    if (player.vehicleId !== null) {
+      const car = this.vehicles.get(player.vehicleId);
+      if (car && !car.wrecked) {
+        const sprayPoi = this.nearestPoi(car.car.x, car.car.z, 'spray', 0.5);
+        if (sprayPoi) {
+          this.tryPayNSpray(player, car, now);
+        }
+      }
+      return;
+    }
+
+    const poi = this.nearestPoi(player.move.x, player.move.z, undefined, 0.5);
+    if (!poi) return;
+    if (poi.kind === 'robbery') {
+      this.missions.startRobbery(player, poi, now, this);
+    } else if (poi.kind === 'delivery') {
+      this.missions.startDelivery(player, poi, now, this);
+    }
+  }
+
+  handleShop(player: ServerPlayer, item: ShopItem): void {
+    if (player.dead || player.vehicleId !== null) return;
+    const ammu = this.nearestPoi(player.move.x, player.move.z, 'ammu', 1.2);
+    if (!ammu) {
+      this.notify(player.id, 'Bạn cần đứng trong Ammu-Nation để mua hàng!', 'warn');
+      return;
+    }
+
+    const price = SHOP_PRICES[item];
+    if (player.money < price) {
+      this.notify(player.id, `Không đủ tiền (cần $${price})!`, 'bad');
+      return;
+    }
+
+    switch (item) {
+      case 'armor': {
+        if (player.armor >= PLAYER.maxArmor) {
+          this.notify(player.id, 'Giáp đã đầy!', 'warn');
+          return;
+        }
+        player.money -= price;
+        player.armor = PLAYER.maxArmor;
+        this.notify(player.id, `Đã mua Giáp chống đạn (-$${price})`, 'ok');
+        break;
+      }
+      case 'heal': {
+        if (player.hp >= PLAYER.maxHealth) {
+          this.notify(player.id, 'Máu đã đầy!', 'warn');
+          return;
+        }
+        player.money -= price;
+        player.hp = PLAYER.maxHealth;
+        this.notify(player.id, `Đã hồi đầy máu (-$${price})`, 'ok');
+        break;
+      }
+      case 'shotgun':
+      case 'rifle': {
+        if (hasWeapon(player.loadout, item)) {
+          this.notify(player.id, 'Bạn đã sở hữu khẩu súng này!', 'warn');
+          return;
+        }
+        player.money -= price;
+        unlockWeapon(player.loadout, item);
+        switchWeapon(player.loadout, item);
+        this.notify(
+          player.id,
+          `Đã mua ${item === 'shotgun' ? 'Shotgun' : 'Súng trường'} (-$${price})`,
+          'ok',
+        );
+        break;
+      }
+      case 'ammo': {
+        player.money -= price;
+        refillAllAmmo(player.loadout);
+        this.notify(player.id, `Đã nạp đầy đạn tất cả súng (-$${price})`, 'ok');
+        break;
+      }
+    }
+  }
+
+  private tryPayNSpray(player: ServerPlayer, vehicle: ServerVehicle, now: number): boolean {
+    if (now < player.sprayCooldownUntil) {
+      const wait = Math.ceil(player.sprayCooldownUntil - now);
+      this.notify(player.id, `Gara đang bận, thử lại sau ${wait}s`, 'warn');
+      player.sprayCooldownUntil = Math.max(player.sprayCooldownUntil, now);
+      return false;
+    }
+    if (player.money < PAY_N_SPRAY.cost) {
+      this.notify(player.id, `Không đủ $${PAY_N_SPRAY.cost} để sửa xe & xóa truy nã!`, 'bad');
+      player.sprayCooldownUntil = now + 3;
+      return false;
+    }
+
+    player.money -= PAY_N_SPRAY.cost;
+    player.wanted = 0;
+    player.evading = false;
+    player.evadeTimer = 0;
+    player.sprayCooldownUntil = now + PAY_N_SPRAY.cooldownSec;
+
+    vehicle.hp = vehicle.maxHp;
+    vehicle.explodeAt = 0;
+    const paletteLen = VEHICLES[vehicle.type].colors.length;
+    const prevColor = (vehicle.colorSeed ?? vehicle.id) % paletteLen;
+    if (paletteLen > 1) {
+      vehicle.colorSeed = prevColor + 1 + Math.floor(Math.random() * (paletteLen - 1));
+    }
+
+    this.notify(player.id, `Pay 'n' Spray: Đã sửa xe, đổi sơn & xóa truy nã (-$${PAY_N_SPRAY.cost})`, 'ok');
+    return true;
+  }
+
   tick(): void {
     this.tickCount += 1;
     const now = this.now();
@@ -577,8 +750,27 @@ export class GameRoom {
         continue;
       }
       tickWeapon(player.loadout, now);
-      if (player.vehicleId !== null && !this.vehicles.has(player.vehicleId)) {
-        player.vehicleId = null;
+      if (player.vehicleId !== null) {
+        const car = this.vehicles.get(player.vehicleId);
+        if (!car) {
+          player.vehicleId = null;
+          player.sprayStopTime = 0;
+        } else if (
+          !car.wrecked &&
+          Math.abs(car.car.speed) < PAY_N_SPRAY.stopSpeed &&
+          now >= player.sprayCooldownUntil &&
+          this.nearestPoi(car.car.x, car.car.z, 'spray')
+        ) {
+          player.sprayStopTime += dt;
+          if (player.sprayStopTime >= PAY_N_SPRAY.autoTriggerSec) {
+            player.sprayStopTime = 0;
+            this.tryPayNSpray(player, car, now);
+          }
+        } else {
+          player.sprayStopTime = 0;
+        }
+      } else {
+        player.sprayStopTime = 0;
       }
       if (player.wanted > 0) {
         if (this.police.anyCopSees(player, this.city)) {
@@ -600,6 +792,7 @@ export class GameRoom {
     this.police.tick(dt, now, this);
     this.civilians.tick(dt, now, this);
     this.traffic.tick(dt, now, this);
+    this.missions.tick(dt, now, this);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
       for (const [key, until] of this.ramCooldowns) {
@@ -826,9 +1019,10 @@ export class GameRoom {
   private respawn(player: ServerPlayer): void {
     const spawn = this.nextSpawn();
     player.hp = PLAYER.maxHealth;
+    player.armor = 0;
     player.dead = false;
     player.respawnAt = 0;
-    player.loadout = createLoadout();
+    player.loadout = createLoadout(player.loadout.unlocked);
     player.move = createPlayerState(spawn.x, spawn.z, player.move.yaw);
     player.budget = 1;
     player.budgetAt = this.now();
@@ -913,11 +1107,13 @@ export class GameRoom {
         r2(vehicle.car.speed),
         vehicle.driverId ?? 0,
         hpPct,
+        vehicle.colorSeed ?? vehicle.id,
       ]);
     }
 
     const ammo = currentAmmo(player.loadout);
     const spec = currentSpec(player.loadout);
+    const mission = this.missions.snapshotFor(player.id);
     const self: SelfSnapshot = {
       id: player.id,
       seq: player.lastSeq,
@@ -929,8 +1125,10 @@ export class GameRoom {
       vz: r2(player.move.vz),
       yaw: r2(player.move.yaw),
       hp: Math.round(player.hp),
+      armor: Math.round(player.armor),
       money: Math.round(player.money),
       weapon: spec.index,
+      weaponsMask: player.loadout.unlocked,
       mag: ammo.mag,
       reserve: ammo.reserve,
       reloadIn: r2(reloadRemaining(player.loadout, now)),
@@ -942,6 +1140,7 @@ export class GameRoom {
       wanted: player.wanted,
       evading: player.evading,
     };
+    if (mission) self.mission = mission;
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);
     const civilians: CivilianRow[] = this.civilians.rowsFor(px, pz);
@@ -1013,6 +1212,8 @@ export class GameRoom {
       x: player.move.x,
       z: player.move.z,
       yaw: player.move.yaw,
+      armor: player.armor,
+      unlockedWeapons: player.loadout.unlocked,
     };
   }
 }

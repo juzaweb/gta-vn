@@ -4,6 +4,7 @@ import type {
   ErrorMessage,
   InputMessage,
   ServerMessage,
+  ShopItem,
   SnapshotMessage,
   WelcomeMessage,
 } from '../../shared/protocol';
@@ -170,6 +171,14 @@ export class NetClient {
 
   sendReload(): void {
     this.send({ t: 'reload' });
+  }
+
+  sendInteract(): void {
+    this.send({ t: 'interact' });
+  }
+
+  sendShop(item: ShopItem): void {
+    this.send({ t: 'shop', item });
   }
 
   disconnect(): void {

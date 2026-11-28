@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { getCity } from '../../shared/city';
+import { findNearestPoi, getCity } from '../../shared/city';
+import type { PoiPoint } from '../../shared/city';
 import {
   INPUT_STEP,
+  PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
   VEHICLES,
@@ -36,6 +38,7 @@ import type { SceneBundle } from '../render/scene';
 import { ChatUI } from '../ui/chat';
 import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
+import { ShopUI } from '../ui/shop';
 import { GameAudio } from './audio';
 import { ThirdPersonCamera } from './camera';
 import { InputManager } from './input';
@@ -55,6 +58,7 @@ export class Game {
   private readonly sceneBundle: SceneBundle;
   private readonly hud: Hud;
   private readonly chat: ChatUI;
+  private readonly shop: ShopUI;
   private readonly input: InputManager;
   private readonly camera = new ThirdPersonCamera();
   private readonly effects: Effects;
@@ -63,6 +67,7 @@ export class Game {
   private readonly audio: GameAudio;
 
   private cityRender: CityRender | null = null;
+  private pois: PoiPoint[] = [];
   private colliders: readonly Aabb[] = [];
   private minimap: MinimapRenderer | null = null;
   private avatar: Humanoid | null = null;
@@ -99,11 +104,18 @@ export class Game {
     this.input = new InputManager(this.sceneBundle.renderer.domElement, {
       onChat: () => this.openChat(),
       onLockChange: (locked) => {
-        this.hud.setLockHint(!locked && !this.chat.isOpen() && this.running);
+        this.hud.setLockHint(!locked && !this.chat.isOpen() && !this.shop.isOpen() && this.running);
       },
     });
     this.chat = new ChatUI(container, {
       onSend: (text) => this.net.sendChat(text),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
+    this.shop = new ShopUI(container, {
+      onBuy: (item) => this.net.sendShop(item),
       onClose: () => {
         this.input.setEnabled(true);
         this.input.requestLock();
@@ -125,6 +137,7 @@ export class Game {
     this.clearRemotes();
     this.clearPolice();
     this.clearVehicles();
+    this.shop.hide();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
     this.selfSnapshot = null;
@@ -146,6 +159,7 @@ export class Game {
   private buildWorld(welcome: WelcomeMessage): void {
     const city = getCity(welcome.cfg.worldSeed);
     this.colliders = city.colliders;
+    this.pois = city.pois;
     this.cityRender = createCityRender(city, this.sceneBundle.scene);
     this.minimap = new MinimapRenderer(
       this.hud.minimapCanvas,
@@ -240,6 +254,7 @@ export class Game {
       this.input.consumeJump();
       this.input.consumeVehicle();
       this.input.consumeReload();
+      this.input.consumeInteract();
       this.input.takeWeapon();
       this.input.consumeClick();
     }
@@ -286,6 +301,25 @@ export class Game {
       }
     }
 
+    if (this.shop.isOpen() && self) {
+      const nearAmmu = this.nearestPoi('ammu', 1.2);
+      if (self.dead || self.inVehicle !== 0 || !nearAmmu) {
+        this.shop.hide();
+      } else {
+        this.shop.sync(self.money, self.hp, self.armor, self.weaponsMask);
+      }
+    }
+
+    if (self?.mission) {
+      this.effects.setMissionBeacon({
+        x: self.mission.x,
+        z: self.mission.z,
+        color: self.mission.kind === 'delivery' ? 0xff7b00 : 0xf0b429,
+      });
+    } else {
+      this.effects.setMissionBeacon(null);
+    }
+
     this.effects.update(dt);
     this.syncRemotes(dt, nowMs);
     this.syncPolice(dt, nowMs);
@@ -300,7 +334,7 @@ export class Game {
     this.updateHud(dt, self);
     this.updateScoreboard();
 
-    this.hud.setLockHint(!this.input.pointerLocked && !this.chat.isOpen() && this.running);
+    this.hud.setLockHint(!this.input.pointerLocked && !this.chat.isOpen() && !this.shop.isOpen() && this.running);
   }
 
   private fixedStep(dt: number): void {
@@ -313,6 +347,12 @@ export class Game {
     const sprint = this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight');
     const inVehicle = self.inVehicle !== 0;
     const jump = this.input.consumeJump();
+
+    const requestedWeapon = this.input.takeWeapon();
+    const nextWeapon =
+      requestedWeapon !== null && (self.weaponsMask & (1 << requestedWeapon)) !== 0
+        ? requestedWeapon
+        : self.weapon;
 
     const message: InputMessage = {
       t: 'input',
@@ -327,7 +367,7 @@ export class Game {
       throttle: inVehicle ? forward : 0,
       steer: inVehicle ? -strafe : 0,
       handbrake: inVehicle && this.input.isKeyDown('Space'),
-      weapon: this.input.takeWeapon() ?? self.weapon,
+      weapon: nextWeapon,
     };
 
     this.predictor.step(message, this.colliders);
@@ -342,6 +382,14 @@ export class Game {
     if (this.input.consumeVehicle()) {
       this.net.sendVehicle(self.inVehicle !== 0 ? 'exit' : 'enter');
       this.audio.vehicleEnter();
+    }
+    if (this.input.consumeInteract()) {
+      const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
+      if (ammu) {
+        this.openShop(self);
+      } else {
+        this.net.sendInteract();
+      }
     }
     this.updateFiring(nowMs, self);
   }
@@ -435,6 +483,7 @@ export class Game {
         this.vehicleVisuals.set(id, entry);
       }
       entry.lastSeen = nowMs;
+      entry.visual.setColorSeed(pose.colorSeed);
       entry.visual.setWrecked(pose.hp === 0);
 
       let vx = pose.x;
@@ -632,11 +681,17 @@ export class Game {
       }
     }
 
+    const missionTarget = self.mission
+      ? { x: self.mission.x, z: self.mission.z, kind: self.mission.kind }
+      : null;
+
     this.minimap.draw(
       { x: this.visual.x, z: this.visual.z, yaw: this.camera.yaw },
       players,
       vehicles,
       cops,
+      this.pois,
+      missionTarget,
     );
   }
 
@@ -653,8 +708,26 @@ export class Game {
     const inVehicleId = self?.inVehicle ?? 0;
     const vehicleHp =
       inVehicleId !== 0 ? (this.timeline.latest?.vehicles.get(inVehicleId)?.[8] ?? 100) : 100;
+    const missionDist = self?.mission
+      ? Math.hypot(self.mission.x - this.visual.x, self.mission.z - this.visual.z)
+      : undefined;
+    const nearPoi = self && !self.dead ? this.nearestPoi(undefined, 0.5) : null;
+    let interactPrompt: string | null = null;
+    if (nearPoi && self) {
+      if (nearPoi.kind === 'ammu' && self.inVehicle === 0) {
+        interactPrompt = '[E] Mở cửa hàng Ammu-Nation';
+      } else if (nearPoi.kind === 'spray' && self.inVehicle !== 0) {
+        interactPrompt = `[E] Pay 'n' Spray ($${PAY_N_SPRAY.cost}) — Sửa xe & Xóa truy nã`;
+      } else if (nearPoi.kind === 'robbery' && self.inVehicle === 0 && !self.mission) {
+        interactPrompt = `[E] Cướp ${nearPoi.name}`;
+      } else if (nearPoi.kind === 'delivery' && self.inVehicle === 0 && !self.mission) {
+        interactPrompt = `[E] Nhận phi vụ Giao hàng lậu`;
+      }
+    }
+
     this.hud.update({
       hp: self?.hp ?? 100,
+      armor: self?.armor ?? 0,
       money: self?.money ?? 0,
       weaponLabel: inVehicleId !== 0 ? 'Trong xe' : spec.label,
       mag: self?.mag ?? 0,
@@ -671,6 +744,9 @@ export class Game {
       vehicleHp,
       wanted: self?.wanted ?? 0,
       evading: self?.evading ?? false,
+      mission: self?.mission,
+      missionDist,
+      interactPrompt,
     });
   }
 
@@ -778,6 +854,19 @@ export class Game {
           }
           break;
         }
+        case 'notice': {
+          if (event.id === this.selfId) {
+            this.hud.showToast(event.text, event.tone ?? 'ok');
+            if (event.text.includes("Pay 'n' Spray")) {
+              this.audio.spray();
+            } else if (event.text.includes('Đang cướp')) {
+              this.audio.alarm();
+            } else if ((event.tone ?? 'ok') === 'ok') {
+              this.audio.cash();
+            }
+          }
+          break;
+        }
         case 'enter':
         case 'exit':
           break;
@@ -812,8 +901,20 @@ export class Game {
     return this.roster.get(id)?.name ?? `#${id}`;
   }
 
+  private nearestPoi(kind?: PoiPoint['kind'], extraRadius = 0): PoiPoint | null {
+    return findNearestPoi(this.pois, this.visual.x, this.visual.z, kind, extraRadius);
+  }
+
+  private openShop(self: SelfSnapshot): void {
+    if (!this.running || this.shop.isOpen() || this.chat.isOpen()) return;
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.shop.show(self.money, self.hp, self.armor, self.weaponsMask);
+    this.hud.setLockHint(false);
+  }
+
   private openChat(): void {
-    if (!this.running || this.chat.isOpen()) return;
+    if (!this.running || this.chat.isOpen() || this.shop.isOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.chat.show();
@@ -849,6 +950,7 @@ export class Game {
     this.clearVehicles();
     this.avatar?.dispose();
     this.input.dispose();
+    this.shop.dispose();
     this.effects.clear();
     this.net.disconnect();
     this.audio.dispose();

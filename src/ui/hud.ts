@@ -1,5 +1,8 @@
+import type { MissionSnapshot } from '../../shared/protocol';
+
 export interface HudState {
   hp: number;
+  armor: number;
   money: number;
   weaponLabel: string;
   mag: number;
@@ -16,6 +19,9 @@ export interface HudState {
   vehicleHp: number;
   wanted: number;
   evading: boolean;
+  mission?: MissionSnapshot;
+  missionDist?: number;
+  interactPrompt?: string | null;
 }
 
 export interface ScoreRow {
@@ -40,9 +46,16 @@ const TEMPLATE = /* html */ `
       <span>★</span><span>★</span><span>★</span><span>★</span><span>★</span>
     </div>
     <div class="hud-killfeed" data-el="killfeed"></div>
+    <div class="hud-mission" data-el="mission">
+      <div class="hud-mission-title" data-el="mission-title">Phi vụ</div>
+      <div class="hud-mission-meta" data-el="mission-meta">0s</div>
+    </div>
+    <div class="hud-toast" data-el="toast"></div>
+    <div class="hud-interact" data-el="interact"></div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
       <div class="hud-name" data-el="playername">Tài xế</div>
+      <div class="hud-armor"><div class="hud-armor-fill" data-el="armorfill"></div><span data-el="armor">0</span></div>
       <div class="hud-health"><div class="hud-health-fill" data-el="healthfill"></div><span data-el="health">100</span></div>
       <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
     </div>
@@ -56,7 +69,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · Chuột trái bắn · R nạp đạn · 1/2 đổi súng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -93,8 +106,17 @@ export class Hud {
   private readonly wantedStars: HTMLElement[];
   private readonly killfeed: HTMLElement;
   private readonly nameEl: HTMLElement;
+  private readonly armorBox: HTMLElement;
+  private readonly armorFill: HTMLElement;
+  private readonly armorEl: HTMLElement;
   private readonly healthFill: HTMLElement;
   private readonly healthEl: HTMLElement;
+  private readonly missionBox: HTMLElement;
+  private readonly missionTitle: HTMLElement;
+  private readonly missionMeta: HTMLElement;
+  private readonly interactEl: HTMLElement;
+  private readonly toastEl: HTMLElement;
+  private toastTimer = 0;
   private readonly killsEl: HTMLElement;
   private readonly deathsEl: HTMLElement;
   private readonly weaponEl: HTMLElement;
@@ -130,8 +152,18 @@ export class Hud {
     this.wantedStars = Array.from(this.wantedEl.querySelectorAll('span'));
     this.killfeed = el(hud, 'killfeed');
     this.nameEl = el(hud, 'playername');
+    const armorBox = hud.querySelector('.hud-armor');
+    if (!(armorBox instanceof HTMLElement)) throw new Error('Thiếu hud-armor');
+    this.armorBox = armorBox;
+    this.armorFill = el(hud, 'armorfill');
+    this.armorEl = el(hud, 'armor');
     this.healthFill = el(hud, 'healthfill');
     this.healthEl = el(hud, 'health');
+    this.missionBox = el(hud, 'mission');
+    this.missionTitle = el(hud, 'mission-title');
+    this.missionMeta = el(hud, 'mission-meta');
+    this.interactEl = el(hud, 'interact');
+    this.toastEl = el(hud, 'toast');
     this.killsEl = el(hud, 'kills');
     this.deathsEl = el(hud, 'deaths');
     this.weaponEl = el(hud, 'weapon');
@@ -157,6 +189,11 @@ export class Hud {
   }
 
   update(state: HudState): void {
+    const armor = Math.max(0, Math.min(100, Math.round(state.armor)));
+    this.armorBox.classList.toggle('empty', armor === 0);
+    this.armorFill.style.width = `${armor}%`;
+    this.armorEl.textContent = String(armor);
+
     const hp = Math.max(0, Math.round(state.hp));
     this.healthFill.style.width = `${hp}%`;
     this.healthFill.dataset.level = hp > 60 ? 'high' : hp > 30 ? 'mid' : 'low';
@@ -187,6 +224,36 @@ export class Hud {
     for (let i = 0; i < this.wantedStars.length; i++) {
       this.wantedStars[i].classList.toggle('active', i < state.wanted);
     }
+
+    if (state.mission) {
+      this.missionBox.classList.add('visible');
+      this.missionTitle.textContent =
+        state.mission.kind === 'robbery' ? 'CƯỚP TIỆM — Giữ vị trí' : 'GIAO HÀNG LẬU';
+      const distText =
+        state.mission.kind === 'delivery' && state.missionDist !== undefined
+          ? ` · ${Math.round(state.missionDist)} m`
+          : '';
+      this.missionMeta.textContent = `Còn ${Math.ceil(state.mission.timeLeft)}s${distText}`;
+    } else {
+      this.missionBox.classList.remove('visible');
+    }
+
+    if (state.interactPrompt && !state.dead) {
+      this.interactEl.textContent = state.interactPrompt;
+      this.interactEl.classList.add('visible');
+    } else {
+      this.interactEl.classList.remove('visible');
+    }
+  }
+
+  showToast(text: string, tone: 'ok' | 'warn' | 'bad' = 'ok'): void {
+    this.toastEl.textContent = text;
+    this.toastEl.dataset.tone = tone;
+    this.toastEl.classList.add('visible');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('visible');
+    }, 3400);
   }
 
   setStatus(text: string, kind: 'ok' | 'warn' | 'bad'): void {

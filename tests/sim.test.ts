@@ -5,12 +5,17 @@ import type { FootInput } from '../shared/sim/player';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import {
   applySpread,
+  castPellets,
   castShot,
   consumeShot,
   createLoadout,
+  hasWeapon,
+  refillAllAmmo,
   reloadRemaining,
   startReload,
+  switchWeapon,
   tickWeapon,
+  unlockWeapon,
 } from '../shared/sim/combat';
 import { SpatialHash } from '../shared/sim/spatial';
 import { WEAPONS } from '../shared/config';
@@ -246,6 +251,39 @@ describe('weapon loadout', () => {
     const loadout = createLoadout();
     loadout.ammo.pistol.mag = 0;
     expect(consumeShot(loadout, 1)).toBe(false);
+  });
+
+  it('tracks unlocked weapons, blocks locked switching, and casts shotgun pellets', () => {
+    const loadout = createLoadout();
+    expect(hasWeapon(loadout, 'pistol')).toBe(true);
+    expect(hasWeapon(loadout, 'shotgun')).toBe(false);
+    expect(switchWeapon(loadout, 'shotgun')).toBe(false);
+
+    unlockWeapon(loadout, 'shotgun');
+    expect(hasWeapon(loadout, 'shotgun')).toBe(true);
+    expect(switchWeapon(loadout, 'shotgun')).toBe(true);
+    expect(loadout.current).toBe('shotgun');
+
+    loadout.ammo.shotgun.mag = 0;
+    loadout.ammo.shotgun.reserve = 0;
+    refillAllAmmo(loadout);
+    expect(loadout.ammo.shotgun.mag).toBe(WEAPONS.shotgun.magSize);
+    expect(loadout.ammo.shotgun.reserve).toBe(WEAPONS.shotgun.reserveMax);
+
+    const pellets = castPellets(
+      { x: 0, y: 1.5, z: 0 },
+      0,
+      0,
+      WEAPONS.shotgun,
+      [{ id: 1, x: 0, y: 0, z: -6, alive: true }],
+      [],
+      -1,
+      [],
+      0,
+      () => 0.5,
+    );
+    expect(pellets.length).toBe(WEAPONS.shotgun.pellets);
+    expect(pellets.every((p) => p.kind === 'player' && p.targetId === 1)).toBe(true);
   });
 });
 

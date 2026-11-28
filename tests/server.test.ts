@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { generateCity } from '../shared/city';
@@ -169,6 +170,8 @@ describe('game room', () => {
       x: building.x,
       z: building.z,
       yaw: 0,
+      armor: 0,
+      unlockedWeapons: 3,
     });
     const room = new GameRoom(store);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Stuck');
@@ -303,6 +306,127 @@ describe('game room', () => {
     expect(player.money).toBeGreaterThan(moneyBefore);
     expect(player.wanted).toBeGreaterThanOrEqual(1);
     store.close();
+  });
+
+  it('supports Ammu-Nation shop, armor absorption, Pay n Spray, and store robbery missions', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 5000;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Hustler');
+    const attacker = room.addPlayer(fakeConnection([]), TOKEN_B, 'Raider');
+    player.money = 1000;
+
+    // 1. Ammu-Nation: buy armor and shotgun
+    const ammu = room.city.pois.find((p) => p.kind === 'ammu')!;
+    player.move.x = ammu.x;
+    player.move.z = ammu.z;
+    room.handleShop(player, 'armor');
+    expect(player.armor).toBe(100);
+    expect(player.money).toBe(880);
+
+    room.handleShop(player, 'shotgun');
+    expect(player.loadout.unlocked & (1 << 2)).not.toBe(0);
+    expect(player.loadout.current).toBe('shotgun');
+    expect(player.money).toBe(580);
+
+    // Armor absorbs damage before HP
+    room.damageFromCop(-1, player, 40, 0);
+    expect(player.armor).toBe(60);
+    expect(player.hp).toBe(100);
+
+    // 2. Pay 'n' Spray: repair vehicle, change paint color, and clear wanted stars
+    const vehicle = [...room.vehicles.values()][0];
+    vehicle.hp = 50;
+    const initialColor = vehicle.colorSeed ?? vehicle.id;
+    player.wanted = 3;
+    player.vehicleId = vehicle.id;
+    vehicle.driverId = player.id;
+    const spray = room.city.pois.find((p) => p.kind === 'spray')!;
+    vehicle.car.x = spray.x;
+    vehicle.car.z = spray.z;
+    player.move.x = spray.x;
+    player.move.z = spray.z;
+
+    room.handleInteract(player);
+    expect(player.wanted).toBe(0);
+    expect(vehicle.hp).toBe(vehicle.maxHp);
+    expect(vehicle.colorSeed).not.toBe(initialColor);
+    expect(player.money).toBe(480);
+
+    // Cooldown prevents spamming Pay 'n' Spray
+    player.wanted = 2;
+    room.handleInteract(player);
+    expect(player.wanted).toBe(2);
+
+    // Exit vehicle and test Store Robbery mission
+    room.handleVehicle(player, 'exit');
+    player.wanted = 0;
+    player.armor = 500;
+    const robbery = room.city.pois.find((p) => p.kind === 'robbery')!;
+    player.move.x = robbery.x;
+    player.move.z = robbery.z;
+    const beforeRobbery = player.money;
+    room.handleInteract(player);
+    expect(player.wanted).toBeGreaterThanOrEqual(2);
+    expect(room.missions.hasActive(player.id)).toBe(true);
+
+    // Hold position for 15s
+    for (let i = 0; i < 160; i++) {
+      clock += 0.1;
+      room.tick();
+    }
+    expect(room.missions.hasActive(player.id)).toBe(false);
+    expect(player.money).toBeGreaterThanOrEqual(beforeRobbery + 200);
+
+    // Delivery mission steal on kill
+    const delivery = room.city.pois.find((p) => p.kind === 'delivery')!;
+    player.move.x = delivery.x;
+    player.move.z = delivery.z;
+    room.handleInteract(player);
+    expect(room.missions.hasActive(player.id)).toBe(true);
+    const attackerBefore = attacker.money;
+    room.missions.onPlayerKilled(player.id, attacker.id, room);
+    expect(attacker.money).toBe(attackerBefore + 100);
+    expect(room.missions.hasActive(player.id)).toBe(false);
+
+    store.close();
+  });
+
+  it('migrates legacy SQLite players table missing armor and unlocked_weapons', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-migrate-'));
+    const tmpDb = path.join(dir, 'legacy.db');
+    try {
+      const legacy = new DatabaseSync(tmpDb);
+      legacy.exec(`
+        CREATE TABLE players (
+          token TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          money INTEGER NOT NULL DEFAULT 0,
+          skin INTEGER NOT NULL DEFAULT 0,
+          x REAL NOT NULL DEFAULT 4,
+          z REAL NOT NULL DEFAULT 20,
+          yaw REAL NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        INSERT INTO players (token, name, money, skin, x, z, yaw, created_at, updated_at)
+        VALUES ('${TOKEN_A}', 'Legacy', 777, 2, 10, 10, 0, 1, 1);
+      `);
+      legacy.close();
+
+      const store = new ProfileStore(tmpDb);
+      const loaded = store.load(TOKEN_A, 'Legacy');
+      expect(loaded.money).toBe(777);
+      expect(loaded.armor).toBe(0);
+      expect(loaded.unlockedWeapons).toBe(3);
+      store.save({ ...loaded, armor: 80, unlockedWeapons: 7 });
+      const reloaded = store.load(TOKEN_A, 'Legacy');
+      expect(reloaded.armor).toBe(80);
+      expect(reloaded.unlockedWeapons).toBe(7);
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CityLayout } from '../../shared/city';
+import type { CityLayout, PoiPoint } from '../../shared/city';
 
 export interface CityRender {
   ground: THREE.Mesh;
@@ -249,5 +249,79 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
   treeLeaves.instanceMatrix.needsUpdate = true;
   scene.add(treeTrunks, treeLeaves);
 
+  addPoiMarkers(layout.pois, scene);
+
   return { ground, buildings, treeTrunks, treeLeaves, mapCanvas, texture };
+}
+
+const POI_COLORS: Record<PoiPoint['kind'], number> = {
+  ammu: 0xe63946,
+  spray: 0x2f80ed,
+  robbery: 0xf0b429,
+  delivery: 0xff7b00,
+};
+
+function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
+  for (const poi of pois) {
+    const color = POI_COLORS[poi.kind];
+    const group = new THREE.Group();
+    group.position.set(poi.x, 0, poi.z);
+    group.rotation.y = poi.yaw;
+
+    const ringGeo = new THREE.RingGeometry(poi.radius - 0.25, poi.radius, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.06;
+    group.add(ring);
+
+    const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = 3.25;
+    group.add(beam);
+
+    if (poi.kind === 'spray') {
+      // Garage arch frame
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2b4162, roughness: 0.6 });
+      const signMat = new THREE.MeshStandardMaterial({
+        color: 0x2f80ed,
+        emissive: 0x1b4f9c,
+        emissiveIntensity: 0.7,
+      });
+      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+      leftPost.position.set(-3.2, 1.8, 0);
+      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+      rightPost.position.set(3.2, 1.8, 0);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
+      topBar.position.set(0, 3.85, 0);
+      group.add(leftPost, rightPost, topBar);
+    } else {
+      const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
+      const signMat = new THREE.MeshStandardMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: 0.65,
+      });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.4), kioskMat);
+      base.position.set(poi.radius * 0.75, 1.1, 0);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), signMat);
+      sign.position.set(poi.radius * 0.75, 2.5, 0);
+      group.add(base, sign);
+    }
+
+    scene.add(group);
+  }
 }

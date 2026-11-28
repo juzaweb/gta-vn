@@ -10,10 +10,14 @@ export class CarVisual {
   private sirenRed: THREE.MeshStandardMaterial | null = null;
   private sirenBlue: THREE.MeshStandardMaterial | null = null;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
-  private readonly originalColor: number;
+  private readonly type: VehicleType;
+  private colorSeed: number;
+  private originalColor: number;
   private wrecked = false;
 
   constructor(type: VehicleType, colorSeed: number) {
+    this.type = type;
+    this.colorSeed = colorSeed;
     const spec = VEHICLES[type];
     const color = spec.colors[Math.abs(colorSeed) % spec.colors.length];
     this.originalColor = color;
@@ -195,6 +199,16 @@ export class CarVisual {
   private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
     this.disposables.push(geometry);
     return geometry;
+  }
+
+  setColorSeed(seed: number): void {
+    if (this.colorSeed === seed) return;
+    this.colorSeed = seed;
+    const spec = VEHICLES[this.type];
+    this.originalColor = spec.colors[Math.abs(seed) % spec.colors.length];
+    if (!this.wrecked) {
+      this.bodyMaterial.color.setHex(this.originalColor);
+    }
   }
 
   setWrecked(wrecked: boolean): void {

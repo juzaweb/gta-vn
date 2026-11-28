@@ -61,4 +61,14 @@ describe('city generator', () => {
       expect(insideBuilding).toBe(false);
     }
   });
+
+  it('generates deterministic POIs for ammu-nation, pay-n-spray, robbery, and delivery', () => {
+    const a = generateCity(1337);
+    const b = generateCity(1337);
+    expect(a.pois).toEqual(b.pois);
+    expect(a.pois.filter((p) => p.kind === 'ammu').length).toBe(2);
+    expect(a.pois.filter((p) => p.kind === 'spray').length).toBe(2);
+    expect(a.pois.filter((p) => p.kind === 'robbery').length).toBe(3);
+    expect(a.pois.filter((p) => p.kind === 'delivery').length).toBe(2);
+  });
 });

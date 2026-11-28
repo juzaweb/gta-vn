@@ -11,6 +11,7 @@ export class InputManager {
   private jumpQueued = false;
   private vehicleQueued = false;
   private reloadQueued = false;
+  private interactQueued = false;
   private weaponQueued: number | null = null;
   private clickQueued = false;
   private mouseDx = 0;
@@ -64,8 +65,11 @@ export class InputManager {
     if (event.code === 'Space' && !event.repeat) this.jumpQueued = true;
     if (event.code === 'KeyF' && !event.repeat) this.vehicleQueued = true;
     if (event.code === 'KeyR' && !event.repeat) this.reloadQueued = true;
+    if (event.code === 'KeyE' && !event.repeat) this.interactQueued = true;
     if (event.code === 'Digit1') this.weaponQueued = 0;
     if (event.code === 'Digit2') this.weaponQueued = 1;
+    if (event.code === 'Digit3') this.weaponQueued = 2;
+    if (event.code === 'Digit4') this.weaponQueued = 3;
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
@@ -126,6 +130,7 @@ export class InputManager {
       this.jumpQueued = false;
       this.vehicleQueued = false;
       this.reloadQueued = false;
+      this.interactQueued = false;
       this.weaponQueued = null;
     }
   }
@@ -165,6 +170,12 @@ export class InputManager {
   consumeReload(): boolean {
     const value = this.reloadQueued;
     this.reloadQueued = false;
+    return value;
+  }
+
+  consumeInteract(): boolean {
+    const value = this.interactQueued;
+    this.interactQueued = false;
     return value;
   }
 

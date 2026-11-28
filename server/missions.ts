@@ -1,0 +1,194 @@
+import type { PoiPoint } from '../shared/city';
+import { MISSIONS } from '../shared/config';
+import { dist2XZ } from '../shared/math';
+import type { MissionSnapshot } from '../shared/protocol';
+import type { GameRoom, ServerPlayer } from './room';
+
+interface ActiveMission {
+  kind: 'robbery' | 'delivery';
+  poiId: number;
+  x: number;
+  z: number;
+  startedAt: number;
+  duration: number;
+  timeLeft: number;
+}
+
+export class MissionManager {
+  private readonly robberyCooldowns = new Map<number, number>();
+  private readonly active = new Map<number, ActiveMission>();
+
+  hasActive(playerId: number): boolean {
+    return this.active.has(playerId);
+  }
+
+  startRobbery(player: ServerPlayer, poi: PoiPoint, now: number, room: GameRoom): boolean {
+    if (this.active.has(player.id)) {
+      room.notify(player.id, 'Bạn đang thực hiện một phi vụ khác!', 'warn');
+      return false;
+    }
+    const cooldownUntil = this.robberyCooldowns.get(poi.id) ?? 0;
+    if (now < cooldownUntil) {
+      const wait = Math.ceil(cooldownUntil - now);
+      room.notify(player.id, `${poi.name} vừa bị cướp, thử lại sau ${wait}s`, 'warn');
+      return false;
+    }
+
+    this.active.set(player.id, {
+      kind: 'robbery',
+      poiId: poi.id,
+      x: poi.x,
+      z: poi.z,
+      startedAt: now,
+      duration: MISSIONS.robberyDurationSec,
+      timeLeft: MISSIONS.robberyDurationSec,
+    });
+    room.addWanted(player, MISSIONS.robberyWantedStars, false);
+    room.notify(
+      player.id,
+      `Đang cướp ${poi.name}! Giữ vị trí trong ${MISSIONS.robberyDurationSec}s`,
+      'warn',
+    );
+    return true;
+  }
+
+  startDelivery(player: ServerPlayer, poi: PoiPoint, now: number, room: GameRoom): boolean {
+    if (this.active.has(player.id)) {
+      room.notify(player.id, 'Bạn đang thực hiện một phi vụ khác!', 'warn');
+      return false;
+    }
+
+    const target = this.pickDeliveryTarget(poi, room);
+    this.active.set(player.id, {
+      kind: 'delivery',
+      poiId: poi.id,
+      x: target.x,
+      z: target.z,
+      startedAt: now,
+      duration: MISSIONS.deliveryDurationSec,
+      timeLeft: MISSIONS.deliveryDurationSec,
+    });
+    room.notify(
+      player.id,
+      `Đã nhận hàng lậu! Giao tới điểm đánh dấu trong ${MISSIONS.deliveryDurationSec}s`,
+      'ok',
+    );
+    return true;
+  }
+
+  private pickDeliveryTarget(origin: PoiPoint, room: GameRoom): { x: number; z: number } {
+    const candidates: Array<{ x: number; z: number; dist: number }> = [];
+    for (const p of room.city.pois) {
+      if (p.id === origin.id) continue;
+      const d = Math.hypot(p.x - origin.x, p.z - origin.z);
+      if (d >= MISSIONS.deliveryMinDist && d <= MISSIONS.deliveryMaxDist) {
+        candidates.push({ x: p.x, z: p.z, dist: d });
+      }
+    }
+    if (candidates.length > 0) {
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      return { x: pick.x, z: pick.z };
+    }
+
+    // Fallback to any distant POI or parking spot
+    let best = { x: origin.x, z: origin.z, dist: 0 };
+    for (const spot of room.city.parking) {
+      const d = Math.hypot(spot.x - origin.x, spot.z - origin.z);
+      if (d >= MISSIONS.deliveryMinDist && d <= MISSIONS.deliveryMaxDist) {
+        return { x: spot.x, z: spot.z };
+      }
+      if (d > best.dist) best = { x: spot.x, z: spot.z, dist: d };
+    }
+    return { x: best.x, z: best.z };
+  }
+
+  onPlayerKilled(victimId: number, killerId: number, room: GameRoom): void {
+    const mission = this.active.get(victimId);
+    if (!mission) return;
+    this.active.delete(victimId);
+
+    if (mission.kind === 'delivery' && killerId > 0 && killerId !== victimId) {
+      const killer = room.players.get(killerId);
+      if (killer) {
+        killer.money += MISSIONS.deliveryStealBonus;
+        room.notify(
+          killer.id,
+          `Cướp được gói hàng lậu: +$${MISSIONS.deliveryStealBonus}!`,
+          'ok',
+        );
+      }
+    }
+    room.notify(victimId, 'Phi vụ thất bại vì bạn đã gục ngã!', 'bad');
+  }
+
+  removePlayer(playerId: number): void {
+    this.active.delete(playerId);
+  }
+
+  tick(dt: number, now: number, room: GameRoom): void {
+    const robberyRadiusSq = MISSIONS.robberyRadius * MISSIONS.robberyRadius;
+    const deliveryRadiusSq = MISSIONS.deliveryReachRadius * MISSIONS.deliveryReachRadius;
+
+    for (const [playerId, mission] of this.active) {
+      const player = room.players.get(playerId);
+      if (!player || player.dead) {
+        this.active.delete(playerId);
+        continue;
+      }
+
+      mission.timeLeft = Math.max(0, mission.timeLeft - dt);
+      const d2 = dist2XZ(player.move.x, player.move.z, mission.x, mission.z);
+
+      if (mission.kind === 'robbery') {
+        if (d2 > robberyRadiusSq) {
+          this.active.delete(playerId);
+          room.notify(playerId, 'Bạn đã rời khỏi tiệm — cướp tiệm thất bại!', 'bad');
+          continue;
+        }
+        if (mission.timeLeft <= 0) {
+          this.active.delete(playerId);
+          this.robberyCooldowns.set(mission.poiId, now + MISSIONS.robberyCooldownSec);
+          const reward =
+            MISSIONS.robberyMinReward +
+            Math.floor(
+              Math.random() * (MISSIONS.robberyMaxReward - MISSIONS.robberyMinReward + 1),
+            );
+          player.money += reward;
+          room.notify(playerId, `Cướp tiệm thành công! Nhận +$${reward}`, 'ok');
+        }
+      } else {
+        if (d2 <= deliveryRadiusSq) {
+          this.active.delete(playerId);
+          const bonus = player.wanted > 0 ? MISSIONS.deliveryWantedBonus : 0;
+          const reward = MISSIONS.deliveryReward + bonus;
+          player.money += reward;
+          room.notify(
+            playerId,
+            bonus > 0
+              ? `Giao hàng lậu thành công khi bị truy nã! +$${reward}`
+              : `Giao hàng lậu thành công! +$${reward}`,
+            'ok',
+          );
+          continue;
+        }
+        if (mission.timeLeft <= 0) {
+          this.active.delete(playerId);
+          room.notify(playerId, 'Hết thời gian giao hàng! Phi vụ thất bại.', 'bad');
+        }
+      }
+    }
+  }
+
+  snapshotFor(playerId: number): MissionSnapshot | undefined {
+    const m = this.active.get(playerId);
+    if (!m) return undefined;
+    const progress = m.duration > 0 ? Math.min(1, Math.max(0, 1 - m.timeLeft / m.duration)) : 1;
+    return {
+      kind: m.kind,
+      x: Math.round(m.x * 10) / 10,
+      z: Math.round(m.z * 10) / 10,
+      timeLeft: Math.round(m.timeLeft * 10) / 10,
+      progress: Math.round(progress * 100) / 100,
+    };
+  }
+}

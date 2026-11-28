@@ -1,4 +1,4 @@
-import { PLAYER, WEAPONS } from '../config';
+import { DEFAULT_UNLOCKED_WEAPONS, PLAYER, WEAPON_ORDER, WEAPONS } from '../config';
 import type { WeaponId, WeaponSpec } from '../config';
 import { clamp, rayAabb } from '../math';
 import type { Aabb } from '../math';
@@ -136,20 +136,71 @@ export interface AmmoState {
 export interface Loadout {
   current: WeaponId;
   ammo: Record<WeaponId, AmmoState>;
+  unlocked: number;
   reloadEnd: number;
   nextFire: number;
 }
 
-export function createLoadout(): Loadout {
+export function weaponBit(weapon: WeaponId): number {
+  return 1 << WEAPONS[weapon].index;
+}
+
+export function hasWeapon(loadout: Loadout, weapon: WeaponId): boolean {
+  return (loadout.unlocked & weaponBit(weapon)) !== 0;
+}
+
+export function unlockWeapon(loadout: Loadout, weapon: WeaponId): void {
+  loadout.unlocked |= weaponBit(weapon);
+  const spec = WEAPONS[weapon];
+  loadout.ammo[weapon] = { mag: spec.magSize, reserve: spec.reserveMax };
+}
+
+export function refillAllAmmo(loadout: Loadout): void {
+  for (const id of WEAPON_ORDER) {
+    if (!hasWeapon(loadout, id)) continue;
+    const spec = WEAPONS[id];
+    loadout.ammo[id].mag = spec.magSize;
+    loadout.ammo[id].reserve = spec.reserveMax;
+  }
+}
+
+export function createLoadout(unlocked = DEFAULT_UNLOCKED_WEAPONS): Loadout {
   return {
     current: 'pistol',
+    unlocked,
     ammo: {
       pistol: { mag: WEAPONS.pistol.magSize, reserve: 48 },
       smg: { mag: WEAPONS.smg.magSize, reserve: 90 },
+      shotgun: { mag: WEAPONS.shotgun.magSize, reserve: WEAPONS.shotgun.reserveMax },
+      rifle: { mag: WEAPONS.rifle.magSize, reserve: WEAPONS.rifle.reserveMax },
     },
     reloadEnd: 0,
     nextFire: 0,
   };
+}
+
+export function castPellets(
+  origin: { x: number; y: number; z: number },
+  yaw: number,
+  pitch: number,
+  spec: WeaponSpec,
+  targets: readonly ShotTarget[],
+  colliders: readonly Aabb[],
+  shooterId = -1,
+  vehicles: readonly VehicleTarget[] = [],
+  ignoreVehicleId = 0,
+  random: () => number = Math.random,
+): ShotResult[] {
+  const baseDir = shotDirection(yaw, pitch);
+  const count = Math.max(1, spec.pellets);
+  const results: ShotResult[] = [];
+  for (let i = 0; i < count; i++) {
+    const dir = applySpread(baseDir, spec.spread, random);
+    results.push(
+      castShot(origin, dir, spec.range, targets, colliders, shooterId, vehicles, ignoreVehicleId),
+    );
+  }
+  return results;
 }
 
 export function currentSpec(loadout: Loadout): WeaponSpec {
@@ -200,6 +251,7 @@ export function tickWeapon(loadout: Loadout, now: number): boolean {
 }
 
 export function switchWeapon(loadout: Loadout, weapon: WeaponId): boolean {
+  if (!hasWeapon(loadout, weapon)) return false;
   if (loadout.current === weapon) return false;
   loadout.current = weapon;
   loadout.reloadEnd = 0;

@@ -122,8 +122,34 @@ export class GameAudio {
 
   shoot(weaponIndex: number, volume = 1): void {
     if (!this.ctx || !this.master) return;
+    if (weaponIndex === 2) {
+      // Shotgun boom
+      this.noiseBurst(0.24, 650, 0.7, volume * 0.8, 'lowpass');
+      this.tone(130, 38, 0.2, volume * 0.28, 'sawtooth');
+      return;
+    }
+    if (weaponIndex === 3) {
+      // Rifle punch
+      this.noiseBurst(0.11, 1750, 1.0, volume * 0.62);
+      this.tone(240, 62, 0.14, volume * 0.18, 'sawtooth');
+      return;
+    }
     this.noiseBurst(weaponIndex === 1 ? 0.085 : 0.15, weaponIndex === 1 ? 2100 : 1200, 0.9, volume * 0.5);
     this.tone(weaponIndex === 1 ? 220 : 170, 55, 0.13, volume * 0.14, 'square');
+  }
+
+  cash(): void {
+    this.tone(880, 1320, 0.09, 0.14, 'triangle');
+    window.setTimeout(() => this.tone(1320, 1760, 0.12, 0.12, 'triangle'), 70);
+  }
+
+  spray(): void {
+    this.noiseBurst(0.45, 2400, 1.4, 0.24, 'bandpass');
+  }
+
+  alarm(): void {
+    this.tone(760, 920, 0.16, 0.12, 'square');
+    window.setTimeout(() => this.tone(920, 760, 0.16, 0.12, 'square'), 180);
   }
 
   hitMarker(): void {

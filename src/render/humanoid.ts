@@ -155,7 +155,8 @@ export class Humanoid {
   }
 
   setWeapon(index: number): void {
-    this.weapon.scale.z = index === 1 ? 1.15 : 0.75;
+    const scales = [0.75, 1.15, 1.35, 1.48];
+    this.weapon.scale.z = scales[index] ?? 0.75;
     this.weapon.visible = !this.dead;
   }
 

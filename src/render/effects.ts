@@ -37,9 +37,51 @@ export class Effects {
   private readonly tracers: TracerFx[] = [];
   private readonly glows: GlowFx[] = [];
   private readonly glowTexture: THREE.CanvasTexture;
+  private beacon: THREE.Mesh | null = null;
+  private beaconRing: THREE.Mesh | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
+  }
+
+  setMissionBeacon(target: { x: number; z: number; color: number } | null): void {
+    if (!target) {
+      if (this.beacon) this.beacon.visible = false;
+      if (this.beaconRing) this.beaconRing.visible = false;
+      return;
+    }
+    if (!this.beacon) {
+      const geo = new THREE.CylinderGeometry(0.45, 0.7, 45, 12, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.beacon = new THREE.Mesh(geo, mat);
+      this.scene.add(this.beacon);
+
+      const ringGeo = new THREE.RingGeometry(3.8, 4.4, 28);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.beaconRing = new THREE.Mesh(ringGeo, ringMat);
+      this.scene.add(this.beaconRing);
+    }
+    this.beacon.visible = true;
+    this.beacon.position.set(target.x, 22.5, target.z);
+    (this.beacon.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    if (this.beaconRing) {
+      this.beaconRing.visible = true;
+      this.beaconRing.position.set(target.x, 0.08, target.z);
+      (this.beaconRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    }
   }
 
   tracer(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): void {
@@ -146,5 +188,17 @@ export class Effects {
     }
     this.tracers.length = 0;
     this.glows.length = 0;
+    if (this.beacon) {
+      this.scene.remove(this.beacon);
+      this.beacon.geometry.dispose();
+      (this.beacon.material as THREE.Material).dispose();
+      this.beacon = null;
+    }
+    if (this.beaconRing) {
+      this.scene.remove(this.beaconRing);
+      this.beaconRing.geometry.dispose();
+      (this.beaconRing.material as THREE.Material).dispose();
+      this.beaconRing = null;
+    }
   }
 }

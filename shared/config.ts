@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -47,13 +47,15 @@ export const PLAYER = {
   jumpSpeed: 6.4,
   gravity: 22,
   maxHealth: 100,
+  maxArmor: 100,
+  armorAbsorb: 1,
   respawnDelay: 4,
   startMoney: 500,
   killReward: 50,
   enterVehicleDistance: 4,
 } as const;
 
-export type WeaponId = 'pistol' | 'smg';
+export type WeaponId = 'pistol' | 'smg' | 'shotgun' | 'rifle';
 
 export interface WeaponSpec {
   index: number;
@@ -96,10 +98,37 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     pellets: 1,
     automatic: true,
   },
+  shotgun: {
+    index: 2,
+    label: 'Shotgun',
+    damage: 16,
+    fireInterval: 0.78,
+    magSize: 8,
+    reserveMax: 48,
+    reloadTime: 1.8,
+    range: 42,
+    spread: 0.085,
+    pellets: 6,
+    automatic: false,
+  },
+  rifle: {
+    index: 3,
+    label: 'Súng trường',
+    damage: 19,
+    fireInterval: 0.11,
+    magSize: 30,
+    reserveMax: 180,
+    reloadTime: 1.75,
+    range: 135,
+    spread: 0.016,
+    pellets: 1,
+    automatic: true,
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg'];
-export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg'];
+export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
+export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle'];
+export const DEFAULT_UNLOCKED_WEAPONS = (1 << 0) | (1 << 1);
 
 export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police';
 
@@ -245,6 +274,38 @@ export const VEHICLE_DAMAGE = {
   ramDamageFactor: 3.5,
   crashMinSpeed: 12,
   crashDamageFactor: 3.0,
+} as const;
+
+export const SHOP_PRICES = {
+  armor: 120,
+  heal: 60,
+  shotgun: 300,
+  rifle: 450,
+  ammo: 50,
+} as const;
+
+export const PAY_N_SPRAY = {
+  cost: 100,
+  cooldownSec: 30,
+  radius: 4.5,
+  stopSpeed: 2.5,
+  autoTriggerSec: 0.5,
+} as const;
+
+export const MISSIONS = {
+  robberyRadius: 8,
+  robberyDurationSec: 15,
+  robberyCooldownSec: 90,
+  robberyMinReward: 200,
+  robberyMaxReward: 300,
+  robberyWantedStars: 2,
+  deliveryDurationSec: 60,
+  deliveryReward: 250,
+  deliveryWantedBonus: 100,
+  deliveryStealBonus: 100,
+  deliveryReachRadius: 5,
+  deliveryMinDist: 200,
+  deliveryMaxDist: 350,
 } as const;
 
 export const SKIN_COLORS = [

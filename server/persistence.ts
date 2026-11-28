@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PLAYER, SKIN_COLORS } from '../shared/config';
+import { DEFAULT_UNLOCKED_WEAPONS, PLAYER, SKIN_COLORS } from '../shared/config';
 import { hashString } from '../shared/rng';
 
 export interface StoredProfile {
@@ -12,6 +12,8 @@ export interface StoredProfile {
   x: number;
   z: number;
   yaw: number;
+  armor: number;
+  unlockedWeapons: number;
 }
 
 interface ProfileRow {
@@ -21,6 +23,12 @@ interface ProfileRow {
   x: number;
   z: number;
   yaw: number;
+  armor: number;
+  unlocked_weapons: number;
+}
+
+interface ColumnInfo {
+  name: string;
 }
 
 export class ProfileStore {
@@ -40,15 +48,33 @@ export class ProfileStore {
         x REAL NOT NULL DEFAULT 4,
         z REAL NOT NULL DEFAULT 20,
         yaw REAL NOT NULL DEFAULT 0,
+        armor INTEGER NOT NULL DEFAULT 0,
+        unlocked_weapons INTEGER NOT NULL DEFAULT ${DEFAULT_UNLOCKED_WEAPONS},
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
     `);
+    this.migrateColumns();
+  }
+
+  private migrateColumns(): void {
+    const columns = this.db.prepare('PRAGMA table_info(players)').all() as unknown as ColumnInfo[];
+    const names = new Set(columns.map((c) => c.name));
+    if (!names.has('armor')) {
+      this.db.exec('ALTER TABLE players ADD COLUMN armor INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!names.has('unlocked_weapons')) {
+      this.db.exec(
+        `ALTER TABLE players ADD COLUMN unlocked_weapons INTEGER NOT NULL DEFAULT ${DEFAULT_UNLOCKED_WEAPONS}`,
+      );
+    }
   }
 
   load(token: string, name: string): StoredProfile {
     const row = this.db
-      .prepare('SELECT name, money, skin, x, z, yaw FROM players WHERE token = ?')
+      .prepare(
+        'SELECT name, money, skin, x, z, yaw, armor, unlocked_weapons FROM players WHERE token = ?',
+      )
       .get(token) as ProfileRow | undefined;
     if (row) {
       return {
@@ -59,6 +85,8 @@ export class ProfileStore {
         x: row.x,
         z: row.z,
         yaw: row.yaw,
+        armor: Math.max(0, Math.min(PLAYER.maxArmor, row.armor ?? 0)),
+        unlockedWeapons: (row.unlocked_weapons ?? DEFAULT_UNLOCKED_WEAPONS) | DEFAULT_UNLOCKED_WEAPONS,
       };
     }
     const now = Date.now();
@@ -70,20 +98,35 @@ export class ProfileStore {
       x: 4,
       z: 20,
       yaw: 0,
+      armor: 0,
+      unlockedWeapons: DEFAULT_UNLOCKED_WEAPONS,
     };
     this.db
       .prepare(
-        'INSERT INTO players (token, name, money, skin, x, z, yaw, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(token, name, profile.money, profile.skin, profile.x, profile.z, profile.yaw, now, now);
+      .run(
+        token,
+        name,
+        profile.money,
+        profile.skin,
+        profile.x,
+        profile.z,
+        profile.yaw,
+        profile.armor,
+        profile.unlockedWeapons,
+        now,
+        now,
+      );
     return profile;
   }
 
   save(profile: StoredProfile): void {
     this.db
       .prepare(
-        `INSERT INTO players (token, name, money, skin, x, z, yaw, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET
            name = excluded.name,
            money = excluded.money,
@@ -91,6 +134,8 @@ export class ProfileStore {
            x = excluded.x,
            z = excluded.z,
            yaw = excluded.yaw,
+           armor = excluded.armor,
+           unlocked_weapons = excluded.unlocked_weapons,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -101,6 +146,8 @@ export class ProfileStore {
         profile.x,
         profile.z,
         profile.yaw,
+        Math.round(profile.armor),
+        profile.unlockedWeapons | DEFAULT_UNLOCKED_WEAPONS,
         Date.now(),
         Date.now(),
       );

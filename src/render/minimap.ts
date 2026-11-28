@@ -1,3 +1,5 @@
+import type { PoiPoint } from '../../shared/city';
+
 export interface MinimapPlayer {
   x: number;
   z: number;
@@ -14,6 +16,12 @@ export interface MinimapCop {
   x: number;
   z: number;
   dead: boolean;
+}
+
+export interface MinimapMissionTarget {
+  x: number;
+  z: number;
+  kind: 'robbery' | 'delivery';
 }
 
 const VIEW_RADIUS = 85;
@@ -38,6 +46,8 @@ export class MinimapRenderer {
     players: MinimapPlayer[],
     vehicles: MinimapVehicle[],
     cops: MinimapCop[] = [],
+    pois: readonly PoiPoint[] = [],
+    missionTarget: MinimapMissionTarget | null = null,
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -66,6 +76,34 @@ export class MinimapRenderer {
         continue;
       }
       ctx.fillRect(vehicle.x - 1.4, vehicle.z - 1.4, 2.8, 2.8);
+    }
+
+    for (const poi of pois) {
+      if (Math.abs(poi.x - self.x) > VIEW_RADIUS || Math.abs(poi.z - self.z) > VIEW_RADIUS) {
+        continue;
+      }
+      const color =
+        poi.kind === 'ammu'
+          ? '#e63946'
+          : poi.kind === 'spray'
+            ? '#2f80ed'
+            : poi.kind === 'robbery'
+              ? '#f0b429'
+              : '#ff7b00';
+      const label =
+        poi.kind === 'ammu' ? 'A' : poi.kind === 'spray' ? 'S' : poi.kind === 'robbery' ? '$' : 'D';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 5.4px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, poi.x, poi.z + 0.3);
     }
 
     for (const player of players) {
@@ -98,6 +136,23 @@ export class MinimapRenderer {
     }
 
     ctx.restore();
+
+    if (missionTarget) {
+      const dx = missionTarget.x - self.x;
+      const dz = missionTarget.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      const clamped = Math.min(dist, VIEW_RADIUS - 6);
+      const ratio = dist > 0.001 ? clamped / dist : 0;
+      const mx = half + dx * ratio * scale;
+      const my = half + dz * ratio * scale;
+      ctx.fillStyle = missionTarget.kind === 'delivery' ? '#ff9f1c' : '#f0b429';
+      ctx.beginPath();
+      ctx.arc(mx, my, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#11161d';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
 
     ctx.save();
     ctx.translate(half, half);

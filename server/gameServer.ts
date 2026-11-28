@@ -226,6 +226,12 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
         case 'reload':
           room.handleReload(player);
           break;
+        case 'interact':
+          room.handleInteract(player);
+          break;
+        case 'shop':
+          room.handleShop(player, message.item);
+          break;
         case 'ping':
           sendSocket(ws, { t: 'pong', ts: message.ts, tick: room.tickCount });
           break;

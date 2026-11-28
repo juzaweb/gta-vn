@@ -39,6 +39,18 @@ export interface SpawnPoint {
   z: number;
 }
 
+export type PoiKind = 'ammu' | 'spray' | 'robbery' | 'delivery';
+
+export interface PoiPoint {
+  id: number;
+  kind: PoiKind;
+  name: string;
+  x: number;
+  z: number;
+  yaw: number;
+  radius: number;
+}
+
 export interface CityLayout {
   seed: number;
   version: string;
@@ -55,6 +67,7 @@ export interface CityLayout {
   colliders: Aabb[];
   spawns: SpawnPoint[];
   parking: ParkingSpot[];
+  pois: PoiPoint[];
 }
 
 const BUILDING_COLORS = [
@@ -242,10 +255,13 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
 
   const cappedParking = parking.slice(0, MAX_VEHICLES);
 
+  const pois = generatePois(blocks, colliders);
+
   const signature = [
     seed,
     buildings.length,
     cappedParking.length,
+    pois.length,
     ...buildings.slice(0, 60).map((b) => `${Math.round(b.x)}:${Math.round(b.z)}:${Math.round(b.h)}`),
   ].join('|');
   const version = hashString(signature).toString(16).padStart(8, '0');
@@ -266,7 +282,78 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
     colliders,
     spawns,
     parking: cappedParking,
+    pois,
   };
+}
+
+function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
+  const specs: Array<{ kind: PoiKind; name: string; radius: number }> = [
+    { kind: 'ammu', name: 'Ammu-Nation Trung Tâm', radius: 3.5 },
+    { kind: 'spray', name: "Pay 'n' Spray Trung Tâm", radius: 4.5 },
+    { kind: 'robbery', name: 'Tiệm Tạp Hóa 24/7', radius: 3.5 },
+    { kind: 'delivery', name: 'Kho Hàng Lậu Bắc', radius: 3.5 },
+    { kind: 'ammu', name: 'Ammu-Nation Ngoại Ô', radius: 3.5 },
+    { kind: 'spray', name: "Pay 'n' Spray Cảng", radius: 4.5 },
+    { kind: 'robbery', name: 'Cửa Hàng Trang Sức', radius: 3.5 },
+    { kind: 'robbery', name: 'Trạm Xăng Đêm', radius: 3.5 },
+    { kind: 'delivery', name: 'Kho Hàng Lậu Nam', radius: 3.5 },
+  ];
+
+  const candidates: Array<{ x: number; z: number; yaw: number; dist: number }> = [];
+  const pushCandidate = (x: number, z: number, yaw: number) => {
+    if (colliders.some((box) => pointInsideAabb(x, z, box, 3.2))) return;
+    candidates.push({ x, z, yaw, dist: Math.hypot(x, z) });
+  };
+
+  for (const b of blocks) {
+    if (b.kind === 'lot') {
+      pushCandidate(b.x, b.z, 0);
+      pushCandidate(b.x - 14, b.z + 14, Math.PI / 2);
+    }
+  }
+  for (const b of blocks) {
+    if (b.kind === 'park') {
+      pushCandidate(b.x - b.w * 0.3, b.z - b.d * 0.3, 0);
+    }
+  }
+  for (const b of blocks) {
+    if (b.kind === 'build') {
+      pushCandidate(b.x + b.w * 0.42, b.z, Math.PI / 2);
+    }
+  }
+
+  candidates.sort((a, b) => a.dist - b.dist);
+  const pois: PoiPoint[] = [];
+  const used: Array<{ x: number; z: number }> = [];
+
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    // Spread central and outer POIs across sorted candidates
+    const preferredStart = i < 4 ? 0 : Math.floor(candidates.length * 0.35);
+    let chosen: { x: number; z: number; yaw: number } | null = null;
+    for (let offset = 0; offset < candidates.length; offset++) {
+      const c = candidates[(preferredStart + offset) % candidates.length];
+      if (used.every((u) => Math.hypot(u.x - c.x, u.z - c.z) >= 24)) {
+        chosen = c;
+        break;
+      }
+    }
+    if (!chosen && candidates.length > 0) {
+      chosen = candidates[i % candidates.length];
+    }
+    if (!chosen) continue;
+    used.push(chosen);
+    pois.push({
+      id: i + 1,
+      kind: spec.kind,
+      name: spec.name,
+      x: Math.round(chosen.x * 10) / 10,
+      z: Math.round(chosen.z * 10) / 10,
+      yaw: chosen.yaw,
+      radius: spec.radius,
+    });
+  }
+  return pois;
 }
 
 const cityCache = new Map<number, CityLayout>();
@@ -288,4 +375,27 @@ export function findSpawn(layout: CityLayout, index: number): SpawnPoint {
 export function isPositionFree(layout: CityLayout, x: number, z: number, radius: number): boolean {
   if (Math.abs(x) > layout.size / 2 - 2 || Math.abs(z) > layout.size / 2 - 2) return false;
   return !layout.colliders.some((box) => pointInsideAabb(x, z, box, radius));
+}
+
+export function findNearestPoi(
+  pois: readonly PoiPoint[],
+  x: number,
+  z: number,
+  kind?: PoiKind,
+  extraRadius = 0,
+): PoiPoint | null {
+  let best: PoiPoint | null = null;
+  let bestDistSq = Infinity;
+  for (const poi of pois) {
+    if (kind && poi.kind !== kind) continue;
+    const limit = poi.radius + extraRadius;
+    const dx = poi.x - x;
+    const dz = poi.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 <= limit * limit && d2 < bestDistSq) {
+      bestDistSq = d2;
+      best = poi;
+    }
+  }
+  return best;
 }

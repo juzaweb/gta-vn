@@ -56,6 +56,33 @@ describe('protocol validation', () => {
     expect(parseClientMessage(JSON.stringify({ t: 'vehicle', action: 'enter' })).ok).toBe(true);
     expect(parseClientMessage(JSON.stringify({ t: 'vehicle', action: 'fly' })).ok).toBe(false);
   });
+
+  it('validates interact and shop messages and weapon indices 0..3', () => {
+    expect(parseClientMessage(JSON.stringify({ t: 'interact' })).ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'shop', item: 'shotgun' })).ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'shop', item: 'armor' })).ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'shop', item: 'bazooka' })).ok).toBe(false);
+
+    const input3 = parseClientMessage(
+      JSON.stringify({
+        t: 'input',
+        seq: 2,
+        dt: 1 / 30,
+        forward: 0,
+        strafe: 0,
+        yaw: 0,
+        pitch: 0,
+        jump: false,
+        sprint: false,
+        throttle: 0,
+        steer: 0,
+        handbrake: false,
+        weapon: 2,
+      }),
+    );
+    expect(input3.ok).toBe(true);
+    if (input3.ok && input3.msg.t === 'input') expect(input3.msg.weapon).toBe(2);
+  });
 });
 
 describe('sanitizers', () => {

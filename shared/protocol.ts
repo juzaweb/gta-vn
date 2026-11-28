@@ -1,4 +1,4 @@
-import { CHAT_MAX_LENGTH } from './config';
+import { CHAT_MAX_LENGTH, WEAPON_ORDER } from './config';
 
 export interface InputMessage {
   t: 'input';
@@ -48,6 +48,17 @@ export interface PingMessage {
   ts: number;
 }
 
+export interface InteractMessage {
+  t: 'interact';
+}
+
+export type ShopItem = 'shotgun' | 'rifle' | 'armor' | 'ammo' | 'heal';
+
+export interface ShopMessage {
+  t: 'shop';
+  item: ShopItem;
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -55,7 +66,9 @@ export type ClientMessage =
   | VehicleMessage
   | ChatInputMessage
   | ReloadMessage
-  | PingMessage;
+  | PingMessage
+  | InteractMessage
+  | ShopMessage;
 
 export type PlayerRow = [
   number,
@@ -69,9 +82,17 @@ export type PlayerRow = [
   number,
   number,
 ];
-export type VehicleRow = [number, number, number, number, number, number, number, number, number];
+export type VehicleRow = [number, number, number, number, number, number, number, number, number, number];
 export type PoliceRow = [number, number, number, number, number, number, number, number];
 export type CivilianRow = [number, number, number, number, number, number];
+
+export interface MissionSnapshot {
+  kind: 'robbery' | 'delivery';
+  x: number;
+  z: number;
+  timeLeft: number;
+  progress: number;
+}
 
 export interface SelfSnapshot {
   id: number;
@@ -84,8 +105,10 @@ export interface SelfSnapshot {
   vz: number;
   yaw: number;
   hp: number;
+  armor: number;
   money: number;
   weapon: number;
+  weaponsMask: number;
   mag: number;
   reserve: number;
   reloadIn: number;
@@ -96,6 +119,7 @@ export interface SelfSnapshot {
   deaths: number;
   wanted: number;
   evading: boolean;
+  mission?: MissionSnapshot;
 }
 
 export type GameEvent =
@@ -107,7 +131,8 @@ export type GameEvent =
   | { k: 'enter'; id: number; v: number }
   | { k: 'exit'; id: number; v: number }
   | { k: 'respawn'; id: number; x: number; y: number; z: number }
-  | { k: 'explode'; id: number; x: number; y: number; z: number };
+  | { k: 'explode'; id: number; x: number; y: number; z: number }
+  | { k: 'notice'; id: number; text: string; tone?: 'ok' | 'warn' | 'bad' };
 
 export interface SnapshotMessage {
   t: 'snap';
@@ -260,7 +285,7 @@ export function parseClientMessage(raw: string): ParseResult {
           throttle: msg.throttle,
           steer: msg.steer,
           handbrake: msg.handbrake,
-          weapon: msg.weapon === 1 ? 1 : 0,
+          weapon: msg.weapon >= 0 && msg.weapon < WEAPON_ORDER.length ? msg.weapon : 0,
         },
       };
     }
@@ -283,6 +308,20 @@ export function parseClientMessage(raw: string): ParseResult {
     }
     case 'reload':
       return { ok: true, msg: { t: 'reload' } };
+    case 'interact':
+      return { ok: true, msg: { t: 'interact' } };
+    case 'shop': {
+      if (
+        msg.item !== 'shotgun' &&
+        msg.item !== 'rifle' &&
+        msg.item !== 'armor' &&
+        msg.item !== 'ammo' &&
+        msg.item !== 'heal'
+      ) {
+        return { ok: false, error: 'invalid-shop-item' };
+      }
+      return { ok: true, msg: { t: 'shop', item: msg.item } };
+    }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };
       return { ok: true, msg: { t: 'ping', ts: msg.ts } };
