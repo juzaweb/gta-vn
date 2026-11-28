@@ -13,3 +13,4 @@
 - [ ] Trực thăng & Nhảy dù (Helicopter & Parachute) — docs/plans/2026-11-28-helicopter-parachute-plan.md
 - [ ] Đại Phi Vụ Cướp Ngân Hàng (Co-op Bank Heist: khoan két, hốt tiền, tẩu thoát) — docs/plans/2026-11-28-bank-heist-plan.md
 - [ ] Săn lùng & Tiền thưởng (Bounty Hunting: treo thưởng, minimap, nhận tiền khi hạ mục tiêu) — docs/plans/2026-11-28-bounty-hunting-plan.md
+- [ ] Casino "Lucky Seven" (Slot machine, Roulette Đỏ/Đen, ví chip lưu profile) — docs/plans/2026-11-28-casino-lucky-seven-plan.md
