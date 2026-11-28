@@ -9,13 +9,13 @@ Built with Vite + TypeScript + Three.js on the client and Node + `ws` + `node:sq
 ## Requirements
 
 - Node.js 24.18+ (uses built-in `node:sqlite`; no native build step)
-- npm 11+
+- pnpm 12+
 
 ## Quick start (development)
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 - Client: http://localhost:5173 — open this URL.
@@ -27,11 +27,11 @@ The dev script starts both processes and stops them together with Ctrl+C.
 ## Production
 
 ```bash
-npm run build
-npm start
+pnpm build
+pnpm start
 ```
 
-`npm start` serves `dist/` and the WebSocket endpoint from a single port (default `3001`), so open http://localhost:3001.
+`pnpm start` serves `dist/` and the WebSocket endpoint from a single port (default `3001`), so open http://localhost:3001.
 
 Environment variables:
 
@@ -106,11 +106,11 @@ tests/             unit + WebSocket integration tests
 
 | Command | Purpose |
 |---|---|
-| `npm run dev` | Vite + game server together |
-| `npm run build` | Build the client into `dist/` |
-| `npm start` | Serve the built client + game server |
-| `npm run typecheck` | TypeScript, no emit |
-| `npm test` | Vitest unit + integration tests |
+| `pnpm dev` | Vite + game server together |
+| `pnpm build` | Build the client into `dist/` |
+| `pnpm start` | Serve the built client + game server |
+| `pnpm typecheck` | TypeScript, no emit |
+| `pnpm test` | Vitest unit + integration tests |
 
 ## Headless smoke test (optional)
 

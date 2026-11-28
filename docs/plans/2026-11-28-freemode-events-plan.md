@@ -44,7 +44,7 @@ Mang không khí cạnh tranh sôi động của GTA Online Freemode vào thành
 - [ ] **P4 — Testing & Verification**:
   - Unit test trong `tests/` cho sinh lộ trình checkpoint, logic tính điểm `turf` và validation `FreemodeEventState`.
   - Integration test trong `tests/server.test.ts` kích hoạt nhanh một sự kiện và xác minh snapshot + phát thưởng.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

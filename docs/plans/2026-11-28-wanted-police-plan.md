@@ -49,7 +49,7 @@ Mang trải nghiệm đặc trưng nhất của GTA vào GTA-VN: khi người ch
 - [ ] **P4 — Testing & Verification**:
   - Unit test trong `tests/` cho logic tính sao, evade timer, và `PoliceRow` protocol validation.
   - Integration test trong `tests/server.test.ts`: bắn người chơi tăng sao, cảnh sát spawn trong snapshot, chết reset sao.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và smoke test `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và smoke test `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

@@ -14,7 +14,7 @@ function bin(name, fallback) {
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
-  throw new Error(`Cannot find executable for ${name}. Did you run npm install?`);
+  throw new Error(`Cannot find executable for ${name}. Did you run pnpm install?`);
 }
 
 const viteEntry = bin('vite', 'bin/vite.js');

@@ -1,4 +1,6 @@
 allowBuilds:
-  esbuild: set this to true or false
+  # esbuild ships a postinstall script that downloads its native binary.
+  esbuild: true
+
 minimumReleaseAgeExclude:
   - ws@8.23.1

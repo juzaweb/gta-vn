@@ -49,7 +49,7 @@ Mở rộng chiều không gian thứ 3 (bầu trời) cho GTA-VN với phương
 - [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/sim.test.ts`: kiểm tra `stepHelicopter` cất cánh/hạ cánh, va chạm tòa nhà theo độ cao `y`, và `stepPlayer` ở trạng thái `parachuting`.
   - Integration test trong `tests/server.test.ts`: lên trực thăng bay lên cao, nhảy ra bung dù và tiếp đất an toàn.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

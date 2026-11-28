@@ -43,7 +43,7 @@ Tạo chiều sâu thị giác và không khí điện ảnh đặc trưng của
   - `src/game/audio.ts` & `src/ui/hud.ts`: thêm tiếng mưa nền WebAudio và đồng hồ `HH:MM` trên HUD.
 - [ ] **P4 — Testing & Verification**:
   - Unit test trong `tests/` cho hàm tính `worldTime` wrap-around `0..1`, chuyển đổi thời tiết, và protocol validation.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs` (kiểm tra screenshot khung hình ban đêm/ngày).
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs` (kiểm tra screenshot khung hình ban đêm/ngày).
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

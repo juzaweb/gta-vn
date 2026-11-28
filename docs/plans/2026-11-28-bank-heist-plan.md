@@ -119,7 +119,7 @@ Nâng cấp trải nghiệm "cướp tiệm 15 giây" hiện có thành **phi v�
   - `tests/protocol.test.ts`: validator `HeistSnapshot` chấp nhận hợp lệ / từ chối dữ liệu sai.
   - `tests/heists.test.ts` (mới, dùng clock giả): khoan → quá nhiệt → báo động đúng mốc; mở két → nhặt túi; tẩu thoát chia tiền; gục làm rơi túi; timeout thất bại; cooldown chặn start lần 2.
   - `tests/server.test.ts`: 2 client cùng tham gia, một người khoan, cả hai nhặt túi, giao tiền và kiểm tra `money` + `heist` snapshot; thử `E` khi `wanted > 0` bị từ chối.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Cân bằng kinh tế
 | Hạng mục | Giá trị |

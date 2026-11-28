@@ -254,7 +254,7 @@ Các manager (`missions`, `events`, `heists`) hiện nhận một bridge interfa
   - `tests/protocol.test.ts`: validator `ProgressionMessage` hợp lệ/không hợp lệ.
   - `tests/server.test.ts`: hạ người chơi cộng RP + lên cấp phát tiền; thành tựu mở đúng 1 lần; gate cấp chặn heist/heli dưới ngưỡng.
   - `tests/persistence.test.ts` (hoặc trong server.test.ts): RP/counters/thành tựu sống qua restart store.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ## Cân bằng kinh tế & tốc độ lên cấp
 | Hoạt động | RP | Ghi chú |

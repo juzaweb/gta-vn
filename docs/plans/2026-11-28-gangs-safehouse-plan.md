@@ -48,7 +48,7 @@ Tăng tính gắn kết xã hội MMO và tạo mục tiêu dài hạn để ti�
 - [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/city.test.ts` & `tests/protocol.test.ts`: validate các POI Safehouse, `GangMessage` và `SafehouseMessage`.
   - Integration test trong `tests/server.test.ts`: tạo băng đảng, kiểm tra chặn friendly-fire, mua Safehouse và hồi sinh tại Safehouse.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

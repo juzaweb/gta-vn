@@ -49,7 +49,7 @@ Biến những pha rượt đuổi bằng xe trong GTA-VN thành trải nghiệm
 - [ ] **P4 — Testing & Verification**:
   - Unit test trong `tests/sim.test.ts` cho `castShot` với `ignoreVehicleId` khi bắn từ trong xe.
   - Integration test trong `tests/server.test.ts`: 2 người chơi cùng lên 1 xe (1 tài xế, 1 ghế phụ), ghế phụ bắn trúng mục tiêu bên ngoài mà không bắn trúng xe mình.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

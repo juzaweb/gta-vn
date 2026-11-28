@@ -63,7 +63,7 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
   const log = options.logger ?? ((message: string) => console.log(message));
 
   if (!existsSync(staticDir)) {
-    log(`[server] static dir "${staticDir}" not found; run "npm run build" for production hosting`);
+    log(`[server] static dir "${staticDir}" not found; run "pnpm build" for production hosting`);
   }
 
   const store = new ProfileStore(dbFile);

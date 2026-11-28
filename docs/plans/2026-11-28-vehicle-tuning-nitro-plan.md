@@ -52,7 +52,7 @@ Biến việc lái xe trong GTA-VN trở nên phấn khích hơn với hệ th�
 - [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/` cho `stepVehicle` với `engineLevel` & `nitroActive`, logic hồi/tiêu hao Nitro và `TuneMessage` validation.
   - Integration test trong `tests/server.test.ts`: lái xe vào LS Customs mua Nitro/Engine và kiểm tra tốc độ/snapshot.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

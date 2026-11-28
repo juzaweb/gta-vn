@@ -43,7 +43,7 @@ Làm phong phú trải nghiệm chiến đấu PvP và chống cảnh sát trong
 - [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/sim.test.ts`: kiểm tra `stepGrenade` nảy mặt đất/tường, `createLoadout()` với vũ khí mới, và tính sát thương AoE.
   - Integration test trong `tests/server.test.ts`: bắn `shotgun` gây multi-pellet hit, ném `grenade` phát nổ gây sát thương AoE lên mục tiêu và xe.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

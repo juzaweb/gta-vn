@@ -65,7 +65,7 @@ Hoàn thiện vòng lặp gameplay đặc trưng của GTA (**Kiếm tiền → 
 - [ ] **P4 — Testing & Verification**:
   - Viết unit test trong `tests/`: logic trừ giáp `armor`, `pellets` của Shotgun, `ShopMessage` / `InteractMessage` validation, và SQLite migration trong `persistence.ts`.
   - Viết integration test trong `tests/server.test.ts`: mua vũ khí/giáp tại Ammu-Nation, lái xe vào Pay 'n' Spray xóa sao truy nã, hoàn thành phi vụ Cướp tiệm nhận tiền.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và smoke test `scripts/smoke.mjs`.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và smoke test `scripts/smoke.mjs`.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |

@@ -62,7 +62,7 @@ Biến thành phố trong GTA-VN từ một bản đồ tĩnh thành một đô 
 - [ ] **P4 — Testing & Verification**:
   - Viết unit test trong `tests/` cho: `castShot` bắn trúng xe, logic kích nổ & sát thương lan, `CivilianRow` / `explode` protocol validation.
   - Viết integration test trong `tests/server.test.ts`: bắn nổ xe gây `explode` event, dân thường xuất hiện trong snapshot, bắn/tông dân thường tăng sao truy nã.
-  - Chạy `npm run typecheck`, `npm test`, `npm run build` và smoke test `scripts/smoke.mjs` để xác nhận hoạt động ổn định.
+  - Chạy `pnpm typecheck`, `pnpm test`, `pnpm build` và smoke test `scripts/smoke.mjs` để xác nhận hoạt động ổn định.
 
 ## Rủi ro & Edge cases
 | Rủi ro | Giảm thiểu |
