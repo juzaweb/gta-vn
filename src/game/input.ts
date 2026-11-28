@@ -150,6 +150,11 @@ export class InputManager {
     return this.keys.has(code);
   }
 
+  /** Sprint on foot, nitro while driving: both live on the Shift key. */
+  isBoostDown(): boolean {
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+  }
+
   takeLook(): { dx: number; dy: number } {
     const dx = this.mouseDx;
     const dy = this.mouseDy;

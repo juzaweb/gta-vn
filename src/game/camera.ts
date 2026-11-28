@@ -4,11 +4,15 @@ import type { Aabb } from '../../shared/math';
 
 const MIN_PITCH = -0.6;
 const MAX_PITCH = 1.02;
+const BASE_FOV = 64;
+const NITRO_FOV_KICK = 7;
 
 export class ThirdPersonCamera {
   yaw = 0;
   pitch = -0.06;
   sensitivity = 0.0022;
+  /** 0..1 blend toward the nitro FOV kick, kept smooth frame to frame. */
+  private fovBlend = 0;
 
   private readonly target = new THREE.Vector3();
   private initialized = false;
@@ -25,6 +29,7 @@ export class ThirdPersonCamera {
     dt: number,
     colliders: readonly Aabb[],
     inVehicle: boolean,
+    boostFov = false,
   ): void {
     const targetY = position.y + (inVehicle ? 1.05 : 1.35);
     if (!this.initialized) {
@@ -74,6 +79,14 @@ export class ThirdPersonCamera {
       this.target.y + dirY * 12,
       this.target.z + offsetZ + dirZ * 12,
     );
+
+    const fovTarget = boostFov ? 1 : 0;
+    this.fovBlend += (fovTarget - this.fovBlend) * (1 - Math.exp(-7 * dt));
+    const fov = BASE_FOV + NITRO_FOV_KICK * this.fovBlend;
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
   }
 
   reset(position: THREE.Vector3): void {

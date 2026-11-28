@@ -5,7 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { generateCity } from '../shared/city';
-import { PLAYER, POLICE } from '../shared/config';
+import {
+  NITRO,
+  PLAYER,
+  POLICE,
+  TUNING_ARMOR_HP_MULTIPLIER,
+  TUNING_COSTS,
+  tuningFlags,
+} from '../shared/config';
 import { GameRoom } from '../server/room';
 import type { PlayerConnection } from '../server/room';
 import { ProfileStore } from '../server/persistence';
@@ -15,6 +22,11 @@ import type { ServerMessage, SnapshotMessage } from '../shared/protocol';
 
 const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaa';
 const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbb';
+
+/** A freshly installed kit arrives `installCharge` percent full. */
+function startNitroCharge(): number {
+  return NITRO.installCharge;
+}
 
 function fakeConnection(messages: ServerMessage[]): PlayerConnection {
   return {
@@ -428,6 +440,165 @@ describe('game room', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('sells LS Customs upgrades and syncs them into the snapshot', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 9000;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Tuner');
+    player.money = 2000;
+
+    const customs = room.city.pois.find((p) => p.kind === 'customs');
+    expect(customs).toBeDefined();
+
+    const vehicle = [...room.vehicles.values()].find((candidate) => candidate.type === 'sedan');
+    expect(vehicle).toBeDefined();
+    const car = vehicle!;
+    car.car.x = customs!.x;
+    car.car.z = customs!.z;
+    player.move.x = customs!.x;
+    player.move.z = customs!.z;
+    player.vehicleId = car.id;
+    car.driverId = player.id;
+
+    // Engine levels are bought in order and cost the planned prices.
+    room.handleTune(player, 'engine1');
+    expect(car.tuning.engineLevel).toBe(1);
+    expect(player.money).toBe(2000 - TUNING_COSTS.engine1);
+    room.handleTune(player, 'engine2');
+    room.handleTune(player, 'engine3');
+    expect(car.tuning.engineLevel).toBe(3);
+    expect(player.money).toBe(2000 - TUNING_COSTS.engine1 - TUNING_COSTS.engine2 - TUNING_COSTS.engine3);
+
+    // Re-buying the same level is rejected without charging.
+    const moneyAfterEngine = player.money;
+    room.handleTune(player, 'engine3');
+    expect(player.money).toBe(moneyAfterEngine);
+
+    room.handleTune(player, 'nitro');
+    expect(car.tuning.hasNitro).toBe(true);
+    expect(car.tuning.nitro).toBe(startNitroCharge());
+
+    const hpBefore = car.maxHp;
+    room.handleTune(player, 'armor');
+    expect(car.tuning.hasArmor).toBe(true);
+    expect(car.maxHp).toBe(Math.round(hpBefore * TUNING_ARMOR_HP_MULTIPLIER));
+
+    room.handleTune(player, 'neon', 4);
+    expect(car.tuning.neonColor).toBe(4);
+
+    const snap = room.snapshotFor(player);
+    const row = snap.v.find((entry) => entry[0] === car.id);
+    expect(row).toBeDefined();
+    expect(row![11]).toBe(tuningFlags(3, true, true));
+    expect(row![12]).toBe(4);
+    expect(snap.self.tuning).toBe(tuningFlags(3, true, true));
+    expect(snap.self.nitro).toBeCloseTo(startNitroCharge(), 2);
+
+    store.close();
+  });
+
+  it('rejects tuning away from LS Customs and without enough money', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 9500;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Broke');
+    player.money = 1000;
+
+    const vehicle = [...room.vehicles.values()].find((car) => car.type === 'sedan')!;
+    player.vehicleId = vehicle.id;
+    vehicle.driverId = player.id;
+    expect(vehicle.tuning.hasNitro).toBe(false);
+
+    // Far away from any LS Customs bay.
+    vehicle.car.x = 0;
+    vehicle.car.z = 0;
+    room.handleTune(player, 'nitro');
+    expect(vehicle.tuning.hasNitro).toBe(false);
+    expect(player.money).toBe(1000);
+
+    const customs = room.city.pois.find((p) => p.kind === 'customs')!;
+    vehicle.car.x = customs.x;
+    vehicle.car.z = customs.z;
+    player.money = 50;
+    room.handleTune(player, 'nitro');
+    expect(player.money).toBe(50);
+    expect(vehicle.tuning.hasNitro).toBe(false);
+
+    // On foot there is no car to upgrade.
+    player.vehicleId = null;
+    vehicle.driverId = null;
+    player.money = 1000;
+    room.handleTune(player, 'nitro');
+    expect(player.money).toBe(1000);
+
+    store.close();
+  });
+
+  it('drives a nitro car faster than the same car without a kit', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 9800;
+
+    function driveSedan(withNitro: boolean): number {
+      const room = new GameRoom(store, () => clock);
+      const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Racer');
+      const vehicle = [...room.vehicles.values()].find((car) => car.type === 'sedan')!;
+      vehicle.tuning.hasNitro = withNitro;
+      vehicle.tuning.nitro = withNitro ? 100 : 0;
+      player.move.x = vehicle.car.x;
+      player.move.z = vehicle.car.z;
+      player.move.yaw = vehicle.car.yaw;
+      room.handleVehicle(player, 'enter');
+      for (let seq = 1; seq <= 40; seq++) {
+        clock += 1 / 30;
+        room.handleInput(player, inputFor(seq, { throttle: 1, boost: withNitro, yaw: vehicle.car.yaw }));
+      }
+      return vehicle.car.speed;
+    }
+
+    const plainSpeed = driveSedan(false);
+    const boostedSpeed = driveSedan(true);
+    expect(boostedSpeed).toBeGreaterThan(plainSpeed);
+
+    store.close();
+  });
+
+  it('drains the nitro bottle while boosting and refills it while coasting', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 9900;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Burner');
+    const vehicle = [...room.vehicles.values()].find((car) => car.type === 'sedan')!;
+    vehicle.tuning.hasNitro = true;
+    vehicle.tuning.nitro = 100;
+    player.move.x = vehicle.car.x;
+    player.move.z = vehicle.car.z;
+    room.handleVehicle(player, 'enter');
+
+    for (let seq = 1; seq <= 10; seq++) {
+      clock += 1 / 30;
+      room.handleInput(player, inputFor(seq, { throttle: 1, boost: true }));
+    }
+    expect(player.boosting).toBe(true);
+    clock += 0.2;
+    room.tick();
+    const afterBoost = vehicle.tuning.nitro;
+    expect(afterBoost).toBeLessThan(100);
+    expect(afterBoost).toBeGreaterThan(100 - NITRO.drainPerSec);
+
+    const snap = room.snapshotFor(player);
+    expect(snap.self.nitro).toBeCloseTo(afterBoost, 2);
+
+    // Releasing Shift refills at the idle rate.
+    clock += 1 / 30;
+    room.handleInput(player, inputFor(11, { throttle: 1, boost: false }));
+    expect(player.boosting).toBe(false);
+    clock += 0.5;
+    room.tick();
+    expect(vehicle.tuning.nitro).toBeGreaterThan(afterBoost);
+
+    store.close();
   });
 
   it('triggers a freemode race event, includes it in snapshots, and awards finish prize', () => {

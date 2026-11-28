@@ -10,6 +10,9 @@ export class GameAudio {
   private rainGain: GainNode | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainActive = false;
+  private turboGain: GainNode | null = null;
+  private turboSource: AudioBufferSourceNode | null = null;
+  private turboFilter: BiquadFilterNode | null = null;
   private enabled = true;
 
   ensure(): void {
@@ -79,6 +82,23 @@ export class GameAudio {
     rainSource.start();
     this.rainSource = rainSource;
     this.rainGain = rainGain;
+
+    const turboSource = ctx.createBufferSource();
+    turboSource.buffer = buffer;
+    turboSource.loop = true;
+    const turboFilter = ctx.createBiquadFilter();
+    turboFilter.type = 'bandpass';
+    turboFilter.frequency.value = 2400;
+    turboFilter.Q.value = 2.4;
+    const turboGain = ctx.createGain();
+    turboGain.gain.value = 0;
+    turboSource.connect(turboFilter);
+    turboFilter.connect(turboGain);
+    turboGain.connect(master);
+    turboSource.start();
+    this.turboSource = turboSource;
+    this.turboFilter = turboFilter;
+    this.turboGain = turboGain;
 
     void ctx.resume();
   }
@@ -245,6 +265,19 @@ export class GameAudio {
     this.rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.6);
   }
 
+  /** Looping turbo hiss that rises with speed while the nitro bottle is open. */
+  turbo(active: boolean, speedRatio = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.turboGain || !this.turboFilter) return;
+    const now = ctx.currentTime;
+    const ratio = Math.min(1, Math.max(0, speedRatio));
+    const target = active && this.enabled ? 0.07 + ratio * 0.11 : 0;
+    this.turboGain.gain.setTargetAtTime(target, now, 0.09);
+    if (active) {
+      this.turboFilter.frequency.setTargetAtTime(1900 + ratio * 2600, now, 0.1);
+    }
+  }
+
   thunder(): void {
     if (!this.ctx || !this.master) return;
     this.noiseBurst(2.2, 120, 0.6, 0.55, 'lowpass');
@@ -254,10 +287,12 @@ export class GameAudio {
   dispose(): void {
     this.engineOsc?.stop();
     this.sirenOsc?.stop();
-    try {
-      this.rainSource?.stop();
-    } catch {
-      /* already stopped */
+    for (const source of [this.rainSource, this.turboSource]) {
+      try {
+        source?.stop();
+      } catch {
+        /* already stopped */
+      }
     }
     void this.ctx?.close();
     this.ctx = null;
@@ -271,5 +306,8 @@ export class GameAudio {
     this.rainGain = null;
     this.rainSource = null;
     this.rainActive = false;
+    this.turboGain = null;
+    this.turboSource = null;
+    this.turboFilter = null;
   }
 }

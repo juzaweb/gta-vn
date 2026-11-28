@@ -17,6 +17,10 @@ export interface HudState {
   fps: number;
   inVehicle: boolean;
   vehicleHp: number;
+  /** Nitro gauge of the driven car, `0..100`; hidden when no kit is installed. */
+  nitro: number;
+  hasNitro: boolean;
+  nitroActive: boolean;
   wanted: number;
   evading: boolean;
   mission?: MissionSnapshot;
@@ -81,12 +85,16 @@ const TEMPLATE = /* html */ `
         <div class="hud-vehicle-label">Độ bền xe <span data-el="vehicle-hp-text">100%</span></div>
         <div class="hud-vehicle-bar"><div class="hud-vehicle-fill" data-el="vehicle-hp-fill"></div></div>
       </div>
+      <div class="hud-nitro" data-el="nitro-box">
+        <div class="hud-vehicle-label">Nitro <span data-el="nitro-text">0%</span></div>
+        <div class="hud-vehicle-bar"><div class="hud-nitro-fill" data-el="nitro-fill"></div></div>
+      </div>
       <div class="hud-weapon" data-el="weapon">Súng lục</div>
       <div class="hud-ammo"><span data-el="mag">12</span><span class="sep">/</span><span data-el="reserve">48</span></div>
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe · L đèn pha · E tương tác · Chuột trái bắn · R nạp đạn · 1–4 đổi súng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
@@ -156,6 +164,9 @@ export class Hud {
   private readonly hitmarkerEl: HTMLElement;
   private readonly vehicleHpFill: HTMLElement;
   private readonly vehicleHpText: HTMLElement;
+  private readonly nitroBox: HTMLElement;
+  private readonly nitroFill: HTMLElement;
+  private readonly nitroText: HTMLElement;
   private hitmarkerTimer = 0;
 
   constructor(container: HTMLElement) {
@@ -210,6 +221,9 @@ export class Hud {
     this.hitmarkerEl = el(hud, 'hitmarker');
     this.vehicleHpFill = el(hud, 'vehicle-hp-fill');
     this.vehicleHpText = el(hud, 'vehicle-hp-text');
+    this.nitroBox = el(hud, 'nitro-box');
+    this.nitroFill = el(hud, 'nitro-fill');
+    this.nitroText = el(hud, 'nitro-text');
     const minimap = hud.querySelector('[data-el="minimap"]');
     if (!(minimap instanceof HTMLCanvasElement)) throw new Error('Thiếu minimap');
     this.minimapCanvas = minimap;
@@ -254,6 +268,13 @@ export class Hud {
       this.vehicleHpFill.style.width = `${vhp}%`;
       this.vehicleHpFill.dataset.level = vhp > 50 ? 'high' : vhp > 20 ? 'mid' : 'low';
       this.vehicleHpText.textContent = `${vhp}%`;
+    }
+    this.nitroBox.classList.toggle('visible', state.inVehicle && state.hasNitro);
+    this.nitroBox.classList.toggle('active', state.nitroActive);
+    if (state.hasNitro) {
+      const nitro = Math.max(0, Math.min(100, Math.round(state.nitro)));
+      this.nitroFill.style.width = `${nitro}%`;
+      this.nitroText.textContent = `${nitro}%`;
     }
     this.wantedEl.classList.toggle('visible', state.wanted > 0);
     this.wantedEl.classList.toggle('evading', state.wanted > 0 && state.evading);

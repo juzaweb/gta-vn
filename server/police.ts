@@ -15,7 +15,7 @@ import { applySpread, castShot, shotDirection } from '../shared/sim/combat';
 import type { ShotTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
-import { createCarState, stepVehicle } from '../shared/sim/vehicle';
+import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { ServerPlayer, ServerVehicle } from './room';
 
 export interface ServerCop {
@@ -278,6 +278,7 @@ export class PoliceManager {
       wrecked: false,
       wreckedAt: 0,
       explodeAt: 0,
+      tuning: createVehicleTuning('police'),
     };
     room.vehicles.set(vehicleId, vehicle);
     this.policeVehicles.add(vehicleId);

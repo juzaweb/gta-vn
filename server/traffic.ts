@@ -3,7 +3,7 @@ import type { VehicleType } from '../shared/config';
 import { isPositionFree } from '../shared/city';
 import type { CityLayout } from '../shared/city';
 import { clamp, dist2XZ, forwardX, forwardZ, rightX, rightZ, wrapAngle } from '../shared/math';
-import { createCarState, stepVehicle } from '../shared/sim/vehicle';
+import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { CivilianRoomBridge, ServerCivilian } from './civilians';
 import type { ServerPlayer, ServerVehicle } from './room';
 
@@ -240,6 +240,7 @@ export class TrafficManager {
         wreckedAt: 0,
         explodeAt: 0,
         npcTraffic: true,
+        tuning: createVehicleTuning(type),
       };
       room.vehicles.set(id, vehicle);
       this.units.set(id, {

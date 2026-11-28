@@ -36,20 +36,20 @@ Biến việc lái xe trong GTA-VN trở nên phấn khích hơn với hệ th�
    - Camera (`src/game/camera.ts`): tăng nhẹ `FOV` thêm `+6°–8°` khi đang bật Nitro để tạo cảm giác tốc độ.
 
 ## Task list
-- [ ] **P1 — Shared Tuning, Nitro Physics & Protocol**:
+- [x] **P1 — Shared Tuning, Nitro Physics & Protocol**:
   - Cập nhật `shared/config.ts`: thêm `TUNING_COSTS`, hệ số `ENGINE_MULTIPLIERS`, `NITRO` spec, và `NEON_COLORS`.
   - Cập nhật `shared/sim/vehicle.ts`: hỗ trợ `VehicleTuning` và `boost` trong `stepVehicle`.
   - Cập nhật `shared/city.ts`: thêm POI `'customs'` (LS Customs).
   - Cập nhật `shared/protocol.ts`: thêm `boost: boolean` vào `InputMessage`, `TuneMessage` (`{ t: 'tune'; upgrade: ... }`), `nitro` vào `SelfSnapshot`, và `tuningMask`/`neon` vào `VehicleRow`.
-- [ ] **P2 — Server Vehicle Tuning & Nitro**:
+- [x] **P2 — Server Vehicle Tuning & Nitro**:
   - Cập nhật `server/room.ts`: xử lý `TuneMessage` tại vị trí LS Customs (trừ `$money`, nâng cấp `ServerVehicle`), cập nhật lượng `nitro` tiêu hao/hồi phục theo tick 20 Hz, áp dụng `stepVehicle` với `tuning`.
-- [ ] **P3 — Client Tuning UI, Neon, Exhaust Flame & FOV Kick**:
+- [x] **P3 — Client Tuning UI, Neon, Exhaust Flame & FOV Kick**:
   - `src/game/input.ts` & `src/net/prediction.ts`: gửi `boost` (phím `Shift` khi ở trong xe) và dự đoán tốc độ Nitro mượt mà.
   - `src/render/car.ts` & `src/render/effects.ts`: thêm đèn gầm Neon và hiệu ứng lửa ống xả Nitro.
   - `src/game/camera.ts`: thêm hiệu ứng tăng `FOV` mượt khi đang bật Nitro.
   - `src/ui/hud.ts` & UI nâng cấp xe: thanh Nitro màu xanh cyan dưới thanh máu xe, và menu chọn nâng cấp LS Customs khi nhấn `E`.
   - `src/game/audio.ts`: tổng hợp âm thanh tiếng rít turbo/Nitro WebAudio.
-- [ ] **P4 — Testing & Verification**:
+- [x] **P4 — Testing & Verification**:
   - Unit test trong `tests/` cho `stepVehicle` với `engineLevel` & `nitroActive`, logic hồi/tiêu hao Nitro và `TuneMessage` validation.
   - Integration test trong `tests/server.test.ts`: lái xe vào LS Customs mua Nitro/Engine và kiểm tra tốc độ/snapshot.
   - Chạy `npm run typecheck`, `npm test`, `npm run build` và `scripts/smoke.mjs`.

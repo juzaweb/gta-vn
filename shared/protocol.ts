@@ -1,5 +1,5 @@
-import { CHAT_MAX_LENGTH, WEAPON_ORDER } from './config';
-import type { WeatherKind } from './config';
+import { CHAT_MAX_LENGTH, NEON_COLORS, TUNING_COSTS, WEAPON_ORDER } from './config';
+import type { TuningItem, WeatherKind } from './config';
 
 export interface InputMessage {
   t: 'input';
@@ -17,6 +17,8 @@ export interface InputMessage {
   weapon: number;
   /** Headlights requested by the driver (the client also auto-enables them at night). */
   lights: boolean;
+  /** Nitro requested by the driver while sitting in a car with a kit installed. */
+  boost?: boolean;
 }
 
 export interface JoinMessage {
@@ -62,6 +64,13 @@ export interface ShopMessage {
   item: ShopItem;
 }
 
+export interface TuneMessage {
+  t: 'tune';
+  upgrade: TuningItem;
+  /** Neon palette index `1..6`, only meaningful for the `neon` upgrade. */
+  neon?: number;
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -71,7 +80,8 @@ export type ClientMessage =
   | ReloadMessage
   | PingMessage
   | InteractMessage
-  | ShopMessage;
+  | ShopMessage
+  | TuneMessage;
 
 export type PlayerRow = [
   number,
@@ -85,8 +95,10 @@ export type PlayerRow = [
   number,
   number,
 ];
-/** `[id, type, x, y, z, yaw, speed, driverId, hpPct, colorSeed, lights]` */
+/** `[id, type, x, y, z, yaw, speed, driverId, hpPct, colorSeed, lights, tuningFlags, neon]` */
 export type VehicleRow = [
+  number,
+  number,
   number,
   number,
   number,
@@ -153,6 +165,10 @@ export interface SelfSnapshot {
   deaths: number;
   wanted: number;
   evading: boolean;
+  /** Nitro gauge of the driven car (`0..100`), `0` while on foot. */
+  nitro: number;
+  /** `flags` of the driven car (see `tuningFlags`), `0` while on foot. */
+  tuning: number;
   mission?: MissionSnapshot;
 }
 
@@ -271,6 +287,11 @@ function inRange(value: unknown, min: number, max: number): value is number {
   return isNum(value) && value >= min && value <= max;
 }
 
+function clampInt(value: unknown, min: number, max: number): number {
+  if (!isInt(value)) return min;
+  return value < min ? min : value > max ? max : value;
+}
+
 function obj(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
@@ -309,7 +330,8 @@ export function parseClientMessage(raw: string): ParseResult {
         !inRange(msg.steer, -1, 1) ||
         !isBool(msg.handbrake) ||
         !isInt(msg.weapon) ||
-        !isBool(msg.lights)
+        !isBool(msg.lights) ||
+        (msg.boost !== undefined && !isBool(msg.boost))
       ) {
         return { ok: false, error: 'invalid-input' };
       }
@@ -330,6 +352,7 @@ export function parseClientMessage(raw: string): ParseResult {
           handbrake: msg.handbrake,
           weapon: msg.weapon >= 0 && msg.weapon < WEAPON_ORDER.length ? msg.weapon : 0,
           lights: msg.lights,
+          boost: msg.boost === true,
         },
       };
     }
@@ -365,6 +388,17 @@ export function parseClientMessage(raw: string): ParseResult {
         return { ok: false, error: 'invalid-shop-item' };
       }
       return { ok: true, msg: { t: 'shop', item: msg.item } };
+    }
+    case 'tune': {
+      if (typeof msg.upgrade !== 'string' || !(msg.upgrade in TUNING_COSTS)) {
+        return { ok: false, error: 'invalid-tune-item' };
+      }
+      const upgrade = msg.upgrade as TuningItem;
+      const neon =
+        upgrade === 'neon'
+          ? clampInt(msg.neon ?? 1, 1, NEON_COLORS.length)
+          : undefined;
+      return { ok: true, msg: neon === undefined ? { t: 'tune', upgrade } : { t: 'tune', upgrade, neon } };
     }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { VEHICLES } from '../../shared/config';
+import { NEON_COLORS, VEHICLES } from '../../shared/config';
 import type { VehicleType } from '../../shared/config';
+
+const NITRO_FLAME_COLOR = 0x66d9ff;
 
 export class CarVisual {
   readonly group = new THREE.Group();
@@ -12,12 +14,18 @@ export class CarVisual {
   private headlightMaterial: THREE.MeshStandardMaterial | null = null;
   private beamMaterial: THREE.MeshBasicMaterial | null = null;
   private readonly beams: THREE.Mesh[] = [];
+  private neonMaterial: THREE.MeshBasicMaterial | null = null;
+  private neonPlate: THREE.Mesh | null = null;
+  private readonly flames: THREE.Mesh[] = [];
+  private flameMaterial: THREE.MeshBasicMaterial | null = null;
   private lightsOn = false;
   private readonly bodyMaterial: THREE.MeshStandardMaterial;
   private readonly type: VehicleType;
   private colorSeed: number;
   private originalColor: number;
   private wrecked = false;
+  private neonIndex = 0;
+  private flamePhase = 0;
 
   constructor(type: VehicleType, colorSeed: number) {
     this.type = type;
@@ -234,6 +242,49 @@ export class CarVisual {
       this.beams.push(beam);
       this.group.add(beam);
     }
+
+    const neonMaterial = new THREE.MeshBasicMaterial({
+      color: NEON_COLORS[0],
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    this.neonMaterial = neonMaterial;
+    this.disposables.push(neonMaterial);
+    const neonPlate = new THREE.Mesh(
+      this.geometry(new THREE.PlaneGeometry(spec.width * 1.5, spec.length * 1.05)),
+      neonMaterial,
+    );
+    neonPlate.rotation.x = -Math.PI / 2;
+    neonPlate.position.y = 0.05;
+    neonPlate.visible = false;
+    this.neonPlate = neonPlate;
+    this.group.add(neonPlate);
+
+    const flameMaterial = new THREE.MeshBasicMaterial({
+      color: NITRO_FLAME_COLOR,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    this.flameMaterial = flameMaterial;
+    this.disposables.push(flameMaterial);
+    for (const side of [-1, 1]) {
+      const flameGeometry = new THREE.ConeGeometry(0.16, 1.05, 8, 1, true);
+      flameGeometry.rotateX(Math.PI / 2);
+      const flame = new THREE.Mesh(this.geometry(flameGeometry), flameMaterial);
+      flame.position.set(side * spec.width * 0.3, wheelRadius + 0.12, spec.length / 2 + 0.5);
+      flame.castShadow = false;
+      flame.receiveShadow = false;
+      flame.visible = false;
+      this.flames.push(flame);
+      this.group.add(flame);
+    }
   }
 
   /** Toggle the fake volumetric headlight beams (and the emissive lamp lenses). */
@@ -243,6 +294,22 @@ export class CarVisual {
     for (const beam of this.beams) beam.visible = on;
     if (this.beamMaterial) this.beamMaterial.opacity = on ? 0.15 : 0;
     if (this.headlightMaterial) this.headlightMaterial.emissiveIntensity = on ? 2.6 : 0.35;
+  }
+
+  /** `neon` is the synced palette index: `0` turns the underglow off. */
+  setNeon(neon: number): void {
+    if (this.neonIndex === neon) return;
+    this.neonIndex = neon;
+    if (!this.neonPlate || !this.neonMaterial) return;
+    const active = neon > 0;
+    this.neonPlate.visible = active;
+    if (active) {
+      this.neonMaterial.color.setHex(NEON_COLORS[(neon - 1) % NEON_COLORS.length]);
+    }
+  }
+
+  setNitroFlames(active: boolean): void {
+    for (const flame of this.flames) flame.visible = active;
   }
 
   private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
@@ -267,6 +334,7 @@ export class CarVisual {
       this.bodyMaterial.color.setHex(0x222428);
       this.bodyMaterial.roughness = 0.95;
       this.bodyMaterial.metalness = 0.08;
+      this.setNitroFlames(false);
     } else {
       this.bodyMaterial.color.setHex(this.originalColor);
       this.bodyMaterial.roughness = 0.45;
@@ -286,6 +354,12 @@ export class CarVisual {
         this.sirenRed.emissiveIntensity = 0.15;
         this.sirenBlue.emissiveIntensity = 0.15;
       }
+    }
+    if (this.flames[0]?.visible) {
+      this.flamePhase += dt * 22;
+      const flicker = 1 + Math.sin(this.flamePhase) * 0.22 + Math.sin(this.flamePhase * 2.7) * 0.14;
+      for (const flame of this.flames) flame.scale.set(1, flicker, flicker);
+      if (this.flameMaterial) this.flameMaterial.opacity = 0.6 + Math.abs(Math.sin(this.flamePhase)) * 0.35;
     }
   }
 

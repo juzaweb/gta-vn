@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NEON_COLORS } from '../shared/config';
 import {
   parseClientMessage,
   sanitizeChat,
@@ -89,6 +90,55 @@ describe('protocol validation', () => {
     );
     expect(input3.ok).toBe(true);
     if (input3.ok && input3.msg.t === 'input') expect(input3.msg.weapon).toBe(2);
+  });
+
+  it('validates the boost flag on inputs and defaults it to false', () => {
+    const base = {
+      t: 'input',
+      seq: 1,
+      dt: 1 / 30,
+      forward: 0,
+      strafe: 0,
+      yaw: 0,
+      pitch: 0,
+      jump: false,
+      sprint: false,
+      throttle: 1,
+      steer: 0,
+      handbrake: false,
+      weapon: 0,
+      lights: false,
+    };
+    const off = parseClientMessage(JSON.stringify(base));
+    expect(off.ok).toBe(true);
+    if (off.ok && off.msg.t === 'input') expect(off.msg.boost).toBe(false);
+
+    const on = parseClientMessage(JSON.stringify({ ...base, boost: true }));
+    expect(on.ok).toBe(true);
+    if (on.ok && on.msg.t === 'input') expect(on.msg.boost).toBe(true);
+
+    expect(parseClientMessage(JSON.stringify({ ...base, boost: 'yes' })).ok).toBe(false);
+  });
+
+  it('validates tune messages and clamps the neon palette index', () => {
+    const nitro = parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'nitro' }));
+    expect(nitro.ok).toBe(true);
+    if (nitro.ok && nitro.msg.t === 'tune') {
+      expect(nitro.msg.upgrade).toBe('nitro');
+      expect(nitro.msg.neon).toBeUndefined();
+    }
+
+    const neon = parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'neon', neon: 3 }));
+    expect(neon.ok).toBe(true);
+    if (neon.ok && neon.msg.t === 'tune') expect(neon.msg.neon).toBe(3);
+
+    const low = parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'neon', neon: -4 }));
+    if (low.ok && low.msg.t === 'tune') expect(low.msg.neon).toBe(1);
+    const high = parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'neon', neon: 99 }));
+    if (high.ok && high.msg.t === 'tune') expect(high.msg.neon).toBe(NEON_COLORS.length);
+
+    expect(parseClientMessage(JSON.stringify({ t: 'tune', upgrade: 'spoiler' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'tune' })).ok).toBe(false);
   });
 });
 

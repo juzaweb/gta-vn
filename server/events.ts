@@ -2,7 +2,7 @@ import type { CityLayout } from '../shared/city';
 import { FREEMODE_EVENTS, VEHICLES } from '../shared/config';
 import { clamp, dist2XZ, wrapAngle } from '../shared/math';
 import type { FreemodeEventKind, FreemodeEventState } from '../shared/protocol';
-import { createCarState, stepVehicle } from '../shared/sim/vehicle';
+import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { ServerPlayer, ServerVehicle } from './room';
 
 export interface EventRoomBridge {
@@ -242,6 +242,7 @@ export class FreemodeEventManager {
       wreckedAt: 0,
       explodeAt: 0,
       armoredTruck: true,
+      tuning: createVehicleTuning('truck'),
     };
     room.vehicles.set(id, vehicle);
     this.truckVehicleId = id;

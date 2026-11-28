@@ -379,6 +379,7 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
 const POI_COLORS: Record<PoiPoint['kind'], number> = {
   ammu: 0xe63946,
   spray: 0x2f80ed,
+  customs: 0x9b5de5,
   robbery: 0xf0b429,
   delivery: 0xff7b00,
 };

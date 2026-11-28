@@ -39,7 +39,7 @@ export interface SpawnPoint {
   z: number;
 }
 
-export type PoiKind = 'ammu' | 'spray' | 'robbery' | 'delivery';
+export type PoiKind = 'ammu' | 'spray' | 'customs' | 'robbery' | 'delivery';
 
 export interface PoiPoint {
   id: number;
@@ -297,6 +297,8 @@ function generatePois(blocks: CityBlock[], colliders: Aabb[]): PoiPoint[] {
     { kind: 'robbery', name: 'Cửa Hàng Trang Sức', radius: 3.5 },
     { kind: 'robbery', name: 'Trạm Xăng Đêm', radius: 3.5 },
     { kind: 'delivery', name: 'Kho Hàng Lậu Nam', radius: 3.5 },
+    { kind: 'customs', name: 'LS Customs Trung Tâm', radius: 5 },
+    { kind: 'customs', name: 'LS Customs Ngoại Ô', radius: 5 },
   ];
 
   const candidates: Array<{ x: number; z: number; yaw: number; dist: number }> = [];

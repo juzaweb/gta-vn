@@ -9,6 +9,7 @@ import {
   TIME_CYCLE,
   VEHICLES,
   VEHICLE_BY_INDEX,
+  VEHICLE_TUNING_FLAG,
   WEAPONS,
   WEAPON_BY_INDEX,
 } from '../../shared/config';
@@ -31,6 +32,7 @@ import type {
   RosterEntry,
   SelfSnapshot,
   SnapshotMessage,
+  VehicleRow,
   WelcomeMessage,
 } from '../../shared/protocol';
 import type { NetClient, NetStatus } from '../net/client';
@@ -49,6 +51,7 @@ import { ChatUI } from '../ui/chat';
 import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
 import { ShopUI } from '../ui/shop';
+import { TuneUI } from '../ui/tune';
 import { GameAudio } from './audio';
 import { ThirdPersonCamera } from './camera';
 import { InputManager } from './input';
@@ -69,6 +72,7 @@ export class Game {
   private readonly hud: Hud;
   private readonly chat: ChatUI;
   private readonly shop: ShopUI;
+  private readonly tune: TuneUI;
   private readonly input: InputManager;
   private readonly camera = new ThirdPersonCamera();
   private readonly effects: Effects;
@@ -108,6 +112,7 @@ export class Game {
   private lastWeather: WeatherKind = TIME_CYCLE.startWeather;
   private headlightOverride: boolean | null = null;
   private thunderTimer = 0;
+  private nitroFxTimer = 0;
   private frames = 0;
   private fpsTimer = 0;
   private fps = 60;
@@ -122,7 +127,7 @@ export class Game {
     this.input = new InputManager(this.sceneBundle.renderer.domElement, {
       onChat: () => this.openChat(),
       onLockChange: (locked) => {
-        this.hud.setLockHint(!locked && !this.chat.isOpen() && !this.shop.isOpen() && this.running);
+        this.hud.setLockHint(!locked && !this.isMenuOpen() && this.running);
       },
     });
     this.chat = new ChatUI(container, {
@@ -134,6 +139,13 @@ export class Game {
     });
     this.shop = new ShopUI(container, {
       onBuy: (item) => this.net.sendShop(item),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
+    this.tune = new TuneUI(container, {
+      onBuy: (upgrade, neon) => this.net.sendTune(upgrade, neon),
       onClose: () => {
         this.input.setEnabled(true);
         this.input.requestLock();
@@ -156,6 +168,7 @@ export class Game {
     this.clearPolice();
     this.clearVehicles();
     this.shop.hide();
+    this.tune.hide();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
     this.selfSnapshot = null;
@@ -322,7 +335,14 @@ export class Game {
       ? angleLerp(this.carYawVisual, this.predictor.car.yaw, 1 - Math.exp(-22 * dt))
       : this.camera.yaw;
 
-    this.camera.update(this.sceneBundle.camera, this.visual, dt, this.colliders, inVehicle);
+    this.camera.update(
+      this.sceneBundle.camera,
+      this.visual,
+      dt,
+      this.colliders,
+      inVehicle,
+      this.predictor.boosting,
+    );
     this.sceneBundle.followPlayer(this.visual.x, this.visual.z);
 
     this.worldTime = advanceWorldTime(this.worldTime, dt);
@@ -364,6 +384,21 @@ export class Game {
       }
     }
 
+    if (this.tune.isOpen() && self) {
+      const car = this.selfVehicleRow();
+      if (self.dead || self.inVehicle === 0 || !car || car[8] === 0) {
+        this.tune.hide();
+      } else {
+        this.tune.sync({
+          money: self.money,
+          engineLevel: car[11] & VEHICLE_TUNING_FLAG.engineMask,
+          hasNitro: (car[11] & VEHICLE_TUNING_FLAG.nitro) !== 0,
+          hasArmor: (car[11] & VEHICLE_TUNING_FLAG.armor) !== 0,
+          neonColor: car[12],
+        });
+      }
+    }
+
     if (self?.mission) {
       this.effects.setMissionBeacon({
         x: self.mission.x,
@@ -396,14 +431,16 @@ export class Game {
     if ((self?.inVehicle ?? 0) === 0) this.sceneBundle.setHeadlights(null);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
-    this.audio.engine(carSpeed, VEHICLES[this.predictor.carType].maxSpeed, inVehicle);
+    const carMaxSpeed = VEHICLES[this.predictor.carType].maxSpeed;
+    this.audio.engine(carSpeed, carMaxSpeed, inVehicle);
+    this.audio.turbo(this.predictor.boosting, Math.abs(carSpeed) / carMaxSpeed);
     this.updateSirenAudio();
 
     this.updateMinimap();
     this.updateHud(dt, self);
     this.updateScoreboard();
 
-    this.hud.setLockHint(!this.input.pointerLocked && !this.chat.isOpen() && !this.shop.isOpen() && this.running);
+    this.hud.setLockHint(!this.input.pointerLocked && !this.isMenuOpen() && this.running);
   }
 
   private fixedStep(dt: number): void {
@@ -416,6 +453,7 @@ export class Game {
     const sprint = this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight');
     const inVehicle = self.inVehicle !== 0;
     const jump = this.input.consumeJump();
+    const boostDown = this.input.isBoostDown();
 
     const requestedWeapon = this.input.takeWeapon();
     const nextWeapon =
@@ -438,6 +476,7 @@ export class Game {
       handbrake: inVehicle && this.input.isKeyDown('Space'),
       weapon: nextWeapon,
       lights: this.headlightsOn(),
+      boost: inVehicle && boostDown,
     };
 
     this.predictor.step(message, this.colliders);
@@ -457,8 +496,11 @@ export class Game {
     }
     if (this.input.consumeInteract()) {
       const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
+      const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
       if (ammu) {
         this.openShop(self);
+      } else if (customs) {
+        this.openTune(self);
       } else {
         this.net.sendInteract();
       }
@@ -565,6 +607,8 @@ export class Game {
       entry.visual.setColorSeed(pose.colorSeed);
       entry.visual.setWrecked(pose.hp === 0);
       entry.visual.setHeadlights(pose.lights === 1);
+      entry.visual.setNeon(pose.neon);
+      entry.visual.setNitroFlames(false);
 
       let vx = pose.x;
       let vz = pose.z;
@@ -602,6 +646,11 @@ export class Game {
         );
         const headlights = this.headlightsOn() && selfVehHp > 0;
         entry.visual.setHeadlights(headlights);
+        entry.visual.setNeon(latest.vehicles.get(selfVehicle)?.[12] ?? 0);
+        entry.visual.setNitroFlames(this.predictor.boosting && selfVehHp > 0);
+        if (this.predictor.boosting && selfVehHp > 0) {
+          this.emitNitroTrail(dt);
+        }
         if (headlights) {
           this.sceneBundle.setHeadlights({
             x: this.visual.x,
@@ -622,6 +671,30 @@ export class Game {
         this.vehicleVisuals.delete(id);
       }
     }
+  }
+
+  private emitNitroTrail(dt: number): void {
+    this.nitroFxTimer += dt;
+    if (this.nitroFxTimer < 0.05) return;
+    this.nitroFxTimer = 0;
+    const yaw = this.carYawVisual;
+    const backX = Math.sin(yaw);
+    const backZ = Math.cos(yaw);
+    this.effects.nitroFlame(
+      this.visual.x + backX * 2.6,
+      0.55,
+      this.visual.z + backZ * 2.6,
+    );
+  }
+
+  private selfVehicleRow(): VehicleRow | null {
+    const id = this.selfSnapshot?.inVehicle ?? 0;
+    if (id === 0) return null;
+    return this.timeline.latest?.vehicles.get(id) ?? null;
+  }
+
+  private isMenuOpen(): boolean {
+    return this.chat.isOpen() || this.shop.isOpen() || this.tune.isOpen();
   }
 
   private syncPolice(dt: number, nowMs: number): void {
@@ -825,8 +898,9 @@ export class Game {
 
     const spec = WEAPONS[WEAPON_BY_INDEX[self?.weapon ?? 0] ?? 'pistol'];
     const inVehicleId = self?.inVehicle ?? 0;
-    const vehicleHp =
-      inVehicleId !== 0 ? (this.timeline.latest?.vehicles.get(inVehicleId)?.[8] ?? 100) : 100;
+    const vehicleRow = this.selfVehicleRow();
+    const vehicleHp = inVehicleId !== 0 ? (vehicleRow?.[8] ?? 100) : 100;
+    const tuningFlags = self?.tuning ?? 0;
     const missionDist = self?.mission
       ? Math.hypot(self.mission.x - this.visual.x, self.mission.z - this.visual.z)
       : undefined;
@@ -837,6 +911,8 @@ export class Game {
         interactPrompt = '[E] Mở cửa hàng Ammu-Nation';
       } else if (nearPoi.kind === 'spray' && self.inVehicle !== 0) {
         interactPrompt = `[E] Pay 'n' Spray ($${PAY_N_SPRAY.cost}) — Sửa xe & Xóa truy nã`;
+      } else if (nearPoi.kind === 'customs' && self.inVehicle !== 0) {
+        interactPrompt = '[E] LS Customs — Độ xe & nâng cấp Nitro';
       } else if (nearPoi.kind === 'robbery' && self.inVehicle === 0 && !self.mission) {
         interactPrompt = `[E] Cướp ${nearPoi.name}`;
       } else if (nearPoi.kind === 'delivery' && self.inVehicle === 0 && !self.mission) {
@@ -861,6 +937,9 @@ export class Game {
       fps: this.fps,
       inVehicle: inVehicleId !== 0,
       vehicleHp,
+      nitro: self?.nitro ?? 0,
+      hasNitro: inVehicleId !== 0 && (tuningFlags & VEHICLE_TUNING_FLAG.nitro) !== 0,
+      nitroActive: this.predictor.boosting,
       wanted: self?.wanted ?? 0,
       evading: self?.evading ?? false,
       mission: self?.mission,
@@ -1040,15 +1119,30 @@ export class Game {
   }
 
   private openShop(self: SelfSnapshot): void {
-    if (!this.running || this.shop.isOpen() || this.chat.isOpen()) return;
+    if (!this.running || this.shop.isOpen() || this.isMenuOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.shop.show(self.money, self.hp, self.armor, self.weaponsMask);
     this.hud.setLockHint(false);
   }
 
+  private openTune(self: SelfSnapshot): void {
+    if (!this.running || this.tune.isOpen() || this.isMenuOpen()) return;
+    const car = this.selfVehicleRow();
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.tune.show({
+      money: self.money,
+      engineLevel: car ? car[11] & VEHICLE_TUNING_FLAG.engineMask : 0,
+      hasNitro: car ? (car[11] & VEHICLE_TUNING_FLAG.nitro) !== 0 : false,
+      hasArmor: car ? (car[11] & VEHICLE_TUNING_FLAG.armor) !== 0 : false,
+      neonColor: car?.[12] ?? 0,
+    });
+    this.hud.setLockHint(false);
+  }
+
   private openChat(): void {
-    if (!this.running || this.chat.isOpen() || this.shop.isOpen()) return;
+    if (!this.running || this.chat.isOpen() || this.isMenuOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.chat.show();
@@ -1085,6 +1179,7 @@ export class Game {
     this.avatar?.dispose();
     this.input.dispose();
     this.shop.dispose();
+    this.tune.dispose();
     this.effects.clear();
     this.net.disconnect();
     this.audio.dispose();

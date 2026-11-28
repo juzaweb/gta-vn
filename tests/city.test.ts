@@ -71,4 +71,14 @@ describe('city generator', () => {
     expect(a.pois.filter((p) => p.kind === 'robbery').length).toBe(3);
     expect(a.pois.filter((p) => p.kind === 'delivery').length).toBe(2);
   });
+
+  it('places two LS Customs garages clear of colliders', () => {
+    const layout = generateCity(1337);
+    const customs = layout.pois.filter((p) => p.kind === 'customs');
+    expect(customs.length).toBe(2);
+    for (const poi of customs) {
+      expect(isPositionFree(layout, poi.x, poi.z, 0.8)).toBe(true);
+      expect(poi.radius).toBeGreaterThan(3);
+    }
+  });
 });

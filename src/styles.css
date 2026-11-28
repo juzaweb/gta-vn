@@ -527,6 +527,33 @@ body {
   background: linear-gradient(90deg, #ef6a52, #b62b1b);
 }
 
+.hud-nitro {
+  display: none;
+  margin-bottom: 10px;
+  width: 170px;
+  margin-left: auto;
+}
+
+.hud-nitro.visible {
+  display: block;
+}
+
+.hud-nitro-fill {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #7ff5ff, #16b8d9);
+  transition: width 0.12s linear, box-shadow 0.2s ease;
+}
+
+.hud-nitro.active .hud-nitro-fill {
+  background: linear-gradient(90deg, #c8fbff, #2ae0ff);
+  box-shadow: 0 0 12px rgba(46, 224, 255, 0.85);
+}
+
+.hud-nitro.active .hud-vehicle-label {
+  color: #7ff5ff;
+}
+
 .hud-weapon {
   font-size: 12px;
   letter-spacing: 0.16em;
@@ -1100,6 +1127,30 @@ body {
   font-size: 14px;
   font-weight: 800;
   color: #56d98a;
+}
+
+.tune-card {
+  border-color: rgba(155, 93, 229, 0.55);
+}
+
+.tune-title {
+  color: #b98cff;
+}
+
+.tune-overlay .shop-item:hover:not(:disabled) {
+  background: rgba(155, 93, 229, 0.16);
+  border-color: rgba(155, 93, 229, 0.55);
+}
+
+.tune-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: -1px;
+  box-shadow: 0 0 8px currentColor;
+  background: #ff2bd6;
 }
 
 .hud-event {

@@ -1,3 +1,4 @@
+import type { TuningItem } from '../../shared/config';
 import type {
   ChatMessage,
   ClientMessage,
@@ -179,6 +180,10 @@ export class NetClient {
 
   sendShop(item: ShopItem): void {
     this.send({ t: 'shop', item });
+  }
+
+  sendTune(upgrade: TuningItem, neon?: number): void {
+    this.send(neon === undefined ? { t: 'tune', upgrade } : { t: 'tune', upgrade, neon });
   }
 
   disconnect(): void {

@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -218,6 +218,58 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
 
 export const VEHICLE_ORDER: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
 export const VEHICLE_BY_INDEX: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
+
+/** Engine upgrade steps: index 0 is stock, 1..3 are the LS Customs levels. */
+export const ENGINE_MULTIPLIERS: readonly number[] = [1, 1.1, 1.2, 1.3];
+
+export const MAX_ENGINE_LEVEL = 3;
+
+export const NITRO = {
+  /** Boost strength while the bottle is open and the throttle is down. */
+  accelMultiplier: 1.35,
+  speedMultiplier: 1.25,
+  /** Bottle capacity is a 0..100 gauge, drained in percent per second. */
+  drainPerSec: 25,
+  regenPerSec: 6,
+  /** Drifting (handbrake) tops the bottle up much faster. */
+  driftRegenPerSec: 18,
+  /** A freshly installed kit arrives half full; sports cars ship with it too. */
+  installCharge: 50,
+  sportStartCharge: 50,
+} as const;
+
+export const NEON_COLORS: readonly number[] = [
+  0xff2bd6, 0x2bc7ff, 0x9dff2b, 0xffb02b, 0xc02bff, 0xff2b4d,
+];
+
+export type TuningItem = 'engine1' | 'engine2' | 'engine3' | 'nitro' | 'neon' | 'armor';
+
+export const TUNING_COSTS: Record<TuningItem, number> = {
+  engine1: 150,
+  engine2: 300,
+  engine3: 500,
+  nitro: 250,
+  neon: 120,
+  armor: 200,
+};
+
+/** Armor plating multiplies the vehicle's stock max HP. */
+export const TUNING_ARMOR_HP_MULTIPLIER = 1.5;
+
+/** `VehicleRow[11]` packs the LS Customs state into one number. */
+export const VEHICLE_TUNING_FLAG = {
+  engineMask: 0b11,
+  nitro: 0b100,
+  armor: 0b1000,
+} as const;
+
+export function tuningFlags(engineLevel: number, hasNitro: boolean, hasArmor: boolean): number {
+  return (
+    (engineLevel & VEHICLE_TUNING_FLAG.engineMask) |
+    (hasNitro ? VEHICLE_TUNING_FLAG.nitro : 0) |
+    (hasArmor ? VEHICLE_TUNING_FLAG.armor : 0)
+  );
+}
 
 export const POLICE = {
   maxUnitsGlobal: 16,

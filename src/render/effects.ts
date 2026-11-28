@@ -245,6 +245,11 @@ export class Effects {
     this.glow(x, y, z, 0xff6b1a, 0.85, 0.24);
   }
 
+  /** Blue-white puff behind the exhaust while nitro is burning. */
+  nitroFlame(x: number, y: number, z: number): void {
+    this.glow(x, y, z, 0x8fe8ff, 0.55, 0.14);
+  }
+
   explode(x: number, y: number, z: number): void {
     this.glow(x, y + 0.6, z, 0xfff0a0, 2.4, 0.26);
     this.glow(x, y + 0.9, z, 0xff6e1a, 4.2, 0.48);

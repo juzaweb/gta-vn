@@ -4,6 +4,8 @@ import {
   INTEREST_RADIUS,
   INTEREST_RADIUS_SQ,
   MAX_PLAYERS,
+  NEON_COLORS,
+  NITRO,
   PAY_N_SPRAY,
   PLAYER,
   PLAYER_FLAG,
@@ -13,11 +15,14 @@ import {
   SHOP_PRICES,
   TICK_RATE,
   TIME_CYCLE,
+  TUNING_ARMOR_HP_MULTIPLIER,
+  TUNING_COSTS,
+  tuningFlags,
   VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
 } from '../shared/config';
-import type { VehicleType, WeatherKind } from '../shared/config';
+import type { TuningItem, VehicleType, WeatherKind } from '../shared/config';
 import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
 import type { CityLayout, PoiKind, PoiPoint } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
@@ -54,8 +59,8 @@ import type { Loadout, VehicleTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
-import { createCarState, stepVehicle } from '../shared/sim/vehicle';
-import type { CarState } from '../shared/sim/vehicle';
+import { createCarState, createVehicleTuning, stepVehicle, tickNitro } from '../shared/sim/vehicle';
+import type { CarState, VehicleTuningState } from '../shared/sim/vehicle';
 import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../shared/worldTime';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { FreemodeEventManager } from './events';
@@ -97,6 +102,10 @@ export interface ServerPlayer {
   sprayCooldownUntil: number;
   sprayStopTime: number;
   lights: boolean;
+  /** Last nitro request from the driver; drained once per tick, not per input. */
+  boosting: boolean;
+  /** Last handbrake request, used for the fast drifting nitro refill. */
+  handbrake: boolean;
 }
 
 export interface ServerVehicle {
@@ -112,6 +121,8 @@ export interface ServerVehicle {
   explodeAt: number;
   npcTraffic?: boolean;
   armoredTruck?: boolean;
+  /** LS Customs state, kept with the world so a tuned car stays tuned. */
+  tuning: VehicleTuningState;
   spawnSpot?: { x: number; z: number; yaw: number; type: VehicleType };
 }
 
@@ -174,6 +185,7 @@ export class GameRoom {
         wrecked: false,
         wreckedAt: 0,
         explodeAt: 0,
+        tuning: createVehicleTuning(spot.type),
         spawnSpot: { x: spot.x, z: spot.z, yaw: spot.yaw, type: spot.type },
       });
     }
@@ -241,6 +253,8 @@ export class GameRoom {
       sprayCooldownUntil: 0,
       sprayStopTime: 0,
       lights: false,
+      boosting: false,
+      handbrake: false,
     };
 
     this.players.set(player.id, player);
@@ -288,6 +302,7 @@ export class GameRoom {
       handbrake: boolean;
       weapon: number;
       lights: boolean;
+      boost?: boolean;
     },
   ): void {
     if (player.dead) return;
@@ -306,6 +321,7 @@ export class GameRoom {
     player.lastSeq = msg.seq;
     player.sprinting = msg.sprint;
     player.lights = msg.lights;
+    player.handbrake = msg.handbrake;
 
     const wanted = WEAPON_BY_INDEX[msg.weapon];
     if (wanted && wanted !== player.loadout.current) switchWeapon(player.loadout, wanted);
@@ -313,12 +329,17 @@ export class GameRoom {
     const car = player.vehicleId !== null ? this.vehicles.get(player.vehicleId) : undefined;
     if (car && car.driverId === player.id) {
       if (car.wrecked) return;
+      // Boost needs a kit, a charged bottle, forward throttle and no handbrake.
+      const canBoost =
+        car.tuning.hasNitro && car.tuning.nitro > 0 && msg.throttle > 0 && !msg.handbrake;
+      player.boosting = canBoost && msg.boost === true;
       const preSpeed = Math.abs(car.car.speed);
       const collided = stepVehicle(
         car.car,
         { throttle: msg.throttle, steer: msg.steer, handbrake: msg.handbrake, dt: msg.dt },
         car.type,
         this.city.colliders,
+        { engineLevel: car.tuning.engineLevel, nitroActive: player.boosting },
       );
       if (collided && preSpeed > VEHICLE_DAMAGE.crashMinSpeed) {
         const dmg = (preSpeed - VEHICLE_DAMAGE.crashMinSpeed) * VEHICLE_DAMAGE.crashDamageFactor;
@@ -737,6 +758,91 @@ export class GameRoom {
     }
   }
 
+  private tickVehicleNitro(vehicle: ServerVehicle, player: ServerPlayer, dt: number): void {
+    if (!vehicle.tuning.hasNitro) {
+      player.boosting = false;
+      return;
+    }
+    // Each input re-arms the request, so a driver who stops sending input stops draining.
+    vehicle.tuning.nitro = tickNitro(vehicle.tuning.nitro, {
+      dt,
+      boosting: player.boosting,
+      handbrake: player.handbrake,
+    });
+    player.boosting = false;
+  }
+
+  handleTune(player: ServerPlayer, upgrade: TuningItem, neon?: number): void {
+    if (player.dead || player.vehicleId === null) {
+      this.notify(player.id, 'Bạn cần ngồi trong xe tại LS Customs để độ xe!', 'warn');
+      return;
+    }
+    const car = this.vehicles.get(player.vehicleId);
+    if (!car || car.wrecked) return;
+    if (!this.nearestPoi(car.car.x, car.car.z, 'customs', 0.5)) {
+      this.notify(player.id, 'Hãy lái xe vào LS Customs để nâng cấp!', 'warn');
+      return;
+    }
+
+    const price = TUNING_COSTS[upgrade];
+    if (player.money < price) {
+      this.notify(player.id, `Không đủ tiền (cần $${price})!`, 'bad');
+      return;
+    }
+
+    const tuning = car.tuning;
+    switch (upgrade) {
+      case 'engine1':
+      case 'engine2':
+      case 'engine3': {
+        const level = upgrade === 'engine1' ? 1 : upgrade === 'engine2' ? 2 : 3;
+        if (tuning.engineLevel >= level) {
+          this.notify(player.id, 'Xe đã có cấp động cơ này hoặc cao hơn!', 'warn');
+          return;
+        }
+        player.money -= price;
+        tuning.engineLevel = level;
+        this.notify(player.id, `Động cơ Lv${level}: +${level * 10}% tốc độ & gia tốc (-$${price})`, 'ok');
+        break;
+      }
+      case 'nitro': {
+        if (tuning.hasNitro) {
+          this.notify(player.id, 'Xe đã có bình Nitro!', 'warn');
+          return;
+        }
+        player.money -= price;
+        tuning.hasNitro = true;
+        tuning.nitro = Math.max(tuning.nitro, NITRO.installCharge);
+        this.notify(player.id, `Đã lắp Bình Nitro — giữ Shift khi đạp ga (-$${price})`, 'ok');
+        break;
+      }
+      case 'neon': {
+        const color = Math.min(Math.max(Math.round(neon ?? 1), 1), NEON_COLORS.length);
+        if (tuning.neonColor === color) {
+          this.notify(player.id, 'Đèn gầm đã dùng màu này!', 'warn');
+          return;
+        }
+        player.money -= price;
+        tuning.neonColor = color;
+        this.notify(player.id, `Đã lắp đèn gầm Neon màu ${color} (-$${price})`, 'ok');
+        break;
+      }
+      case 'armor': {
+        if (tuning.hasArmor) {
+          this.notify(player.id, 'Xe đã được gia cố khung!', 'warn');
+          return;
+        }
+        player.money -= price;
+        tuning.hasArmor = true;
+        const ratio = car.maxHp > 0 ? car.hp / car.maxHp : 1;
+        car.maxHp = Math.round(VEHICLES[car.type].maxHp * TUNING_ARMOR_HP_MULTIPLIER);
+        car.hp = Math.min(car.maxHp, Math.max(1, Math.round(car.maxHp * ratio)));
+        this.notify(player.id, `Gia cố khung xe: +50% độ bền (-$${price})`, 'ok');
+        break;
+      }
+    }
+  }
+
   private tryPayNSpray(player: ServerPlayer, vehicle: ServerVehicle, now: number): boolean {
     if (now < player.sprayCooldownUntil) {
       const wait = Math.ceil(player.sprayCooldownUntil - now);
@@ -791,6 +897,7 @@ export class GameRoom {
         if (!car) {
           player.vehicleId = null;
           player.sprayStopTime = 0;
+          player.boosting = false;
         } else if (
           !car.wrecked &&
           Math.abs(car.car.speed) < PAY_N_SPRAY.stopSpeed &&
@@ -805,8 +912,10 @@ export class GameRoom {
         } else {
           player.sprayStopTime = 0;
         }
+        if (car && !car.wrecked) this.tickVehicleNitro(car, player, dt);
       } else {
         player.sprayStopTime = 0;
+        player.boosting = false;
       }
       if (player.wanted > 0) {
         if (this.police.anyCopSees(player, this.city)) {
@@ -897,6 +1006,7 @@ export class GameRoom {
           wrecked: false,
           wreckedAt: 0,
           explodeAt: 0,
+          tuning: createVehicleTuning(spot.type),
           spawnSpot: spot,
         });
       }
@@ -1150,12 +1260,15 @@ export class GameRoom {
         hpPct,
         vehicle.colorSeed ?? vehicle.id,
         this.vehicleLights(vehicle),
+        tuningFlags(vehicle.tuning.engineLevel, vehicle.tuning.hasNitro, vehicle.tuning.hasArmor),
+        vehicle.tuning.neonColor,
       ]);
     }
 
     const ammo = currentAmmo(player.loadout);
     const spec = currentSpec(player.loadout);
     const mission = this.missions.snapshotFor(player.id);
+    const drivenCar = player.vehicleId !== null ? this.vehicles.get(player.vehicleId) : undefined;
     const self: SelfSnapshot = {
       id: player.id,
       seq: player.lastSeq,
@@ -1181,6 +1294,14 @@ export class GameRoom {
       deaths: player.deaths,
       wanted: player.wanted,
       evading: player.evading,
+      nitro: drivenCar ? r2(drivenCar.tuning.nitro) : 0,
+      tuning: drivenCar
+        ? tuningFlags(
+            drivenCar.tuning.engineLevel,
+            drivenCar.tuning.hasNitro,
+            drivenCar.tuning.hasArmor,
+          )
+        : 0,
     };
     if (mission) self.mission = mission;
 

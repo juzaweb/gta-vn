@@ -89,11 +89,21 @@ export class MinimapRenderer {
           ? '#e63946'
           : poi.kind === 'spray'
             ? '#2f80ed'
-            : poi.kind === 'robbery'
-              ? '#f0b429'
-              : '#ff7b00';
+            : poi.kind === 'customs'
+              ? '#9b5de5'
+              : poi.kind === 'robbery'
+                ? '#f0b429'
+                : '#ff7b00';
       const label =
-        poi.kind === 'ammu' ? 'A' : poi.kind === 'spray' ? 'S' : poi.kind === 'robbery' ? '$' : 'D';
+        poi.kind === 'ammu'
+          ? 'A'
+          : poi.kind === 'spray'
+            ? 'S'
+            : poi.kind === 'customs'
+              ? '⚙'
+              : poi.kind === 'robbery'
+                ? '$'
+                : 'D';
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);

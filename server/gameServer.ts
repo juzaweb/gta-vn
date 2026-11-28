@@ -232,6 +232,9 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
         case 'shop':
           room.handleShop(player, message.item);
           break;
+        case 'tune':
+          room.handleTune(player, message.upgrade, message.neon);
+          break;
         case 'ping':
           sendSocket(ws, { t: 'pong', ts: message.ts, tick: room.tickCount });
           break;
