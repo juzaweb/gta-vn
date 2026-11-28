@@ -1,0 +1,224 @@
+export interface HudState {
+  hp: number;
+  money: number;
+  weaponLabel: string;
+  mag: number;
+  reserve: number;
+  reloading: boolean;
+  dead: boolean;
+  respawnIn: number;
+  ping: number;
+  players: number;
+  kills: number;
+  deaths: number;
+  fps: number;
+  inVehicle: boolean;
+}
+
+export interface ScoreRow {
+  name: string;
+  kills: number;
+  deaths: number;
+  self: boolean;
+}
+
+const TEMPLATE = /* html */ `
+  <div class="hud">
+    <div class="hud-top-left">
+      <div class="hud-chip" data-el="status"><span class="dot"></span><span data-el="status-text">Đang kết nối</span></div>
+      <div class="hud-chip hud-chip-dim">
+        <span data-el="players">1</span> người chơi
+        <span class="hud-sep">·</span><span data-el="ping">--</span> ms
+        <span class="hud-sep">·</span><span data-el="fps">60</span> fps
+      </div>
+    </div>
+    <div class="hud-money" data-el="money">$0</div>
+    <div class="hud-killfeed" data-el="killfeed"></div>
+    <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
+    <div class="hud-bottom-left">
+      <div class="hud-name" data-el="playername">Tài xế</div>
+      <div class="hud-health"><div class="hud-health-fill" data-el="healthfill"></div><span data-el="health">100</span></div>
+      <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
+    </div>
+    <div class="hud-bottom-right">
+      <div class="hud-weapon" data-el="weapon">Súng lục</div>
+      <div class="hud-ammo"><span data-el="mag">12</span><span class="sep">/</span><span data-el="reserve">48</span></div>
+      <div class="hud-reload" data-el="reload">Đang nạp…</div>
+    </div>
+    <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
+    <div class="hud-help">WASD di chuyển · Shift chạy · Space nhảy · F lên/xuống xe · Chuột trái bắn · R nạp đạn · 1/2 đổi súng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
+    <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
+    <div class="hud-scoreboard" data-el="scoreboard">
+      <div class="hud-scoreboard-card">
+        <div class="hud-scoreboard-title">Bảng điểm thành phố</div>
+        <table>
+          <thead><tr><th>Tên</th><th>Hạ gục</th><th>Chết</th></tr></thead>
+          <tbody data-el="scorebody"></tbody>
+        </table>
+        <div class="hud-scoreboard-hint">Giữ Tab để xem</div>
+      </div>
+    </div>
+    <div class="hud-damage" data-el="damage"></div>
+    <div class="hud-hitmarker" data-el="hitmarker">✕</div>
+  </div>
+`;
+
+function el(root: ParentNode, name: string): HTMLElement {
+  const node = root.querySelector(`[data-el="${name}"]`);
+  if (!(node instanceof HTMLElement)) throw new Error(`Thiếu phần tử HUD: ${name}`);
+  return node;
+}
+
+export class Hud {
+  readonly root: HTMLElement;
+  readonly minimapCanvas: HTMLCanvasElement;
+  private readonly statusText: HTMLElement;
+  private readonly statusChip: HTMLElement;
+  private readonly playersEl: HTMLElement;
+  private readonly pingEl: HTMLElement;
+  private readonly fpsEl: HTMLElement;
+  private readonly moneyEl: HTMLElement;
+  private readonly killfeed: HTMLElement;
+  private readonly nameEl: HTMLElement;
+  private readonly healthFill: HTMLElement;
+  private readonly healthEl: HTMLElement;
+  private readonly killsEl: HTMLElement;
+  private readonly deathsEl: HTMLElement;
+  private readonly weaponEl: HTMLElement;
+  private readonly magEl: HTMLElement;
+  private readonly reserveEl: HTMLElement;
+  private readonly reloadEl: HTMLElement;
+  private readonly lockEl: HTMLElement;
+  private readonly deathEl: HTMLElement;
+  private readonly deathCountdown: HTMLElement;
+  private readonly scoreboard: HTMLElement;
+  private readonly scoreBody: HTMLElement;
+  private readonly damageEl: HTMLElement;
+  private readonly hitmarkerEl: HTMLElement;
+  private hitmarkerTimer = 0;
+
+  constructor(container: HTMLElement) {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = TEMPLATE;
+    const hud = wrapper.firstElementChild;
+    if (!(hud instanceof HTMLElement)) throw new Error('Không tạo được HUD');
+    this.root = hud;
+    container.appendChild(hud);
+
+    this.statusText = el(hud, 'status-text');
+    this.statusChip = el(hud, 'status');
+    this.playersEl = el(hud, 'players');
+    this.pingEl = el(hud, 'ping');
+    this.fpsEl = el(hud, 'fps');
+    this.moneyEl = el(hud, 'money');
+    this.killfeed = el(hud, 'killfeed');
+    this.nameEl = el(hud, 'playername');
+    this.healthFill = el(hud, 'healthfill');
+    this.healthEl = el(hud, 'health');
+    this.killsEl = el(hud, 'kills');
+    this.deathsEl = el(hud, 'deaths');
+    this.weaponEl = el(hud, 'weapon');
+    this.magEl = el(hud, 'mag');
+    this.reserveEl = el(hud, 'reserve');
+    this.reloadEl = el(hud, 'reload');
+    this.lockEl = el(hud, 'lock');
+    this.deathEl = el(hud, 'death');
+    this.deathCountdown = el(hud, 'death-countdown');
+    this.scoreboard = el(hud, 'scoreboard');
+    this.scoreBody = el(hud, 'scorebody');
+    this.damageEl = el(hud, 'damage');
+    this.hitmarkerEl = el(hud, 'hitmarker');
+    const minimap = hud.querySelector('[data-el="minimap"]');
+    if (!(minimap instanceof HTMLCanvasElement)) throw new Error('Thiếu minimap');
+    this.minimapCanvas = minimap;
+  }
+
+  setPlayerName(name: string): void {
+    this.nameEl.textContent = name;
+  }
+
+  update(state: HudState): void {
+    const hp = Math.max(0, Math.round(state.hp));
+    this.healthFill.style.width = `${hp}%`;
+    this.healthFill.dataset.level = hp > 60 ? 'high' : hp > 30 ? 'mid' : 'low';
+    this.healthEl.textContent = String(hp);
+    this.moneyEl.textContent = `$${state.money.toLocaleString('vi-VN')}`;
+    this.weaponEl.textContent = state.weaponLabel;
+    this.magEl.textContent = String(state.mag);
+    this.reserveEl.textContent = String(state.reserve);
+    this.reloadEl.style.opacity = state.reloading ? '1' : '0';
+    this.killsEl.textContent = String(state.kills);
+    this.deathsEl.textContent = String(state.deaths);
+    this.playersEl.textContent = String(state.players);
+    this.pingEl.textContent = state.ping > 0 ? String(Math.round(state.ping)) : '--';
+    this.fpsEl.textContent = String(Math.round(state.fps));
+    this.deathEl.classList.toggle('visible', state.dead);
+    if (state.dead) {
+      this.deathCountdown.textContent = `Hồi sinh sau ${Math.max(0, state.respawnIn).toFixed(1)} giây`;
+    }
+    this.root.classList.toggle('in-vehicle', state.inVehicle);
+  }
+
+  setStatus(text: string, kind: 'ok' | 'warn' | 'bad'): void {
+    this.statusText.textContent = text;
+    this.statusChip.dataset.kind = kind;
+  }
+
+  setLockHint(visible: boolean): void {
+    this.lockEl.classList.toggle('visible', visible);
+  }
+
+  setScoreboard(rows: ScoreRow[], visible: boolean): void {
+    this.scoreboard.classList.toggle('visible', visible);
+    if (!visible) return;
+    this.scoreBody.replaceChildren();
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      if (row.self) tr.classList.add('self');
+      const name = document.createElement('td');
+      name.textContent = row.name;
+      const kills = document.createElement('td');
+      kills.textContent = String(row.kills);
+      const deaths = document.createElement('td');
+      deaths.textContent = String(row.deaths);
+      tr.append(name, kills, deaths);
+      this.scoreBody.appendChild(tr);
+    }
+  }
+
+  pushKill(killer: string, victim: string, weapon: string, selfInvolved: boolean): void {
+    const item = document.createElement('div');
+    item.className = 'killfeed-item';
+    if (selfInvolved) item.classList.add('self');
+    const killerEl = document.createElement('span');
+    killerEl.className = 'killer';
+    killerEl.textContent = killer;
+    const weaponEl = document.createElement('span');
+    weaponEl.className = 'weapon';
+    weaponEl.textContent = weapon;
+    const victimEl = document.createElement('span');
+    victimEl.className = 'victim';
+    victimEl.textContent = victim;
+    item.append(killerEl, weaponEl, victimEl);
+    this.killfeed.prepend(item);
+    while (this.killfeed.childElementCount > 5) this.killfeed.lastElementChild?.remove();
+    window.setTimeout(() => item.classList.add('fade'), 5000);
+    window.setTimeout(() => item.remove(), 6000);
+  }
+
+  showHitmarker(): void {
+    this.hitmarkerEl.classList.add('visible');
+    window.clearTimeout(this.hitmarkerTimer);
+    this.hitmarkerTimer = window.setTimeout(
+      () => this.hitmarkerEl.classList.remove('visible'),
+      90,
+    );
+  }
+
+  flashDamage(): void {
+    this.damageEl.classList.remove('visible');
+    void this.damageEl.offsetWidth;
+    this.damageEl.classList.add('visible');
+  }
+}

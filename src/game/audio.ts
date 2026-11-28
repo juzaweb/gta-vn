@@ -1,0 +1,154 @@
+export class GameAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private engineGain: GainNode | null = null;
+  private engineOsc: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private enabled = true;
+
+  ensure(): void {
+    if (!this.enabled) return;
+    if (this.ctx) {
+      void this.ctx.resume();
+      return;
+    }
+    const Ctor = window.AudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    this.ctx = ctx;
+    const master = ctx.createGain();
+    master.gain.value = 0.42;
+    master.connect(ctx.destination);
+    this.master = master;
+
+    const length = Math.floor(ctx.sampleRate * 0.6);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuffer = buffer;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 55;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 430;
+    filter.Q.value = 5;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    osc.start();
+    this.engineOsc = osc;
+    this.engineFilter = filter;
+    this.engineGain = gain;
+    void ctx.resume();
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (this.master) this.master.gain.value = enabled ? 0.42 : 0;
+  }
+
+  private noiseBurst(
+    duration: number,
+    frequency: number,
+    q: number,
+    volume: number,
+    type: BiquadFilterType = 'bandpass',
+  ): void {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!ctx || !master || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    source.start(now);
+    source.stop(now + duration + 0.02);
+  }
+
+  private tone(
+    frequency: number,
+    endFrequency: number,
+    duration: number,
+    volume: number,
+    type: OscillatorType = 'sine',
+  ): void {
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!ctx || !master) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(frequency, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFrequency), now + duration);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  shoot(weaponIndex: number, volume = 1): void {
+    if (!this.ctx || !this.master) return;
+    this.noiseBurst(weaponIndex === 1 ? 0.085 : 0.15, weaponIndex === 1 ? 2100 : 1200, 0.9, volume * 0.5);
+    this.tone(weaponIndex === 1 ? 220 : 170, 55, 0.13, volume * 0.14, 'square');
+  }
+
+  hitMarker(): void {
+    this.tone(1180, 900, 0.055, 0.13, 'triangle');
+  }
+
+  hurt(): void {
+    this.tone(220, 90, 0.22, 0.16, 'sawtooth');
+  }
+
+  death(): void {
+    this.tone(260, 60, 0.9, 0.22, 'sawtooth');
+  }
+
+  reload(): void {
+    this.noiseBurst(0.05, 1600, 1.4, 0.2);
+    window.setTimeout(() => this.noiseBurst(0.06, 900, 1.1, 0.18), 220);
+  }
+
+  vehicleEnter(): void {
+    this.tone(120, 200, 0.12, 0.1, 'square');
+  }
+
+  engine(speed: number, maxSpeed: number, active: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.engineOsc || !this.engineGain || !this.engineFilter) return;
+    const ratio = Math.min(1, Math.abs(speed) / Math.max(1, maxSpeed));
+    const now = ctx.currentTime;
+    const targetGain = active && this.enabled ? 0.03 + ratio * 0.06 : 0;
+    this.engineGain.gain.setTargetAtTime(targetGain, now, 0.12);
+    this.engineOsc.frequency.setTargetAtTime(48 + ratio * 95, now, 0.12);
+    this.engineFilter.frequency.setTargetAtTime(320 + ratio * 900, now, 0.15);
+  }
+
+  dispose(): void {
+    this.engineOsc?.stop();
+    void this.ctx?.close();
+    this.ctx = null;
+    this.master = null;
+    this.noiseBuffer = null;
+    this.engineGain = null;
+    this.engineOsc = null;
+    this.engineFilter = null;
+  }
+}

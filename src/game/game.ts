@@ -1,0 +1,670 @@
+import * as THREE from 'three';
+import { getCity } from '../../shared/city';
+import {
+  INPUT_STEP,
+  PLAYER,
+  PLAYER_FLAG,
+  VEHICLES,
+  VEHICLE_BY_INDEX,
+  WEAPONS,
+  WEAPON_BY_INDEX,
+} from '../../shared/config';
+import { angleLerp, damp } from '../../shared/math';
+import type { Aabb } from '../../shared/math';
+import type {
+  ChatMessage,
+  ErrorMessage,
+  GameEvent,
+  InputMessage,
+  RosterEntry,
+  SelfSnapshot,
+  SnapshotMessage,
+  WelcomeMessage,
+} from '../../shared/protocol';
+import type { NetClient, NetStatus } from '../net/client';
+import { SnapshotTimeline } from '../net/interpolation';
+import { Predictor } from '../net/prediction';
+import { CarVisual } from '../render/car';
+import { createCityRender } from '../render/city';
+import type { CityRender } from '../render/city';
+import { Effects } from '../render/effects';
+import { Humanoid } from '../render/humanoid';
+import { MinimapRenderer } from '../render/minimap';
+import type { MinimapPlayer, MinimapVehicle } from '../render/minimap';
+import { createScene } from '../render/scene';
+import type { SceneBundle } from '../render/scene';
+import { ChatUI } from '../ui/chat';
+import { Hud } from '../ui/hud';
+import type { ScoreRow } from '../ui/hud';
+import { GameAudio } from './audio';
+import { ThirdPersonCamera } from './camera';
+import { InputManager } from './input';
+
+interface RemotePlayer {
+  humanoid: Humanoid;
+  lastSeen: number;
+}
+
+interface VehicleEntry {
+  visual: CarVisual;
+  lastSeen: number;
+}
+
+export class Game {
+  private readonly sceneBundle: SceneBundle;
+  private readonly hud: Hud;
+  private readonly chat: ChatUI;
+  private readonly input: InputManager;
+  private readonly camera = new ThirdPersonCamera();
+  private readonly effects: Effects;
+  private readonly predictor = new Predictor(0, 0, 0);
+  private readonly net: NetClient;
+  private readonly audio: GameAudio;
+
+  private cityRender: CityRender | null = null;
+  private colliders: readonly Aabb[] = [];
+  private minimap: MinimapRenderer | null = null;
+  private avatar: Humanoid | null = null;
+  private timeline = new SnapshotTimeline();
+  private readonly remotes = new Map<number, RemotePlayer>();
+  private readonly vehicleVisuals = new Map<number, VehicleEntry>();
+  private roster = new Map<number, RosterEntry>();
+
+  private selfSnapshot: SelfSnapshot | null = null;
+  private selfId = 0;
+  private playerName = '';
+  private running = false;
+  private initialized = false;
+  private rafId = 0;
+  private lastFrameTime = 0;
+  private accumulator = 0;
+  private inputSeq = 0;
+  private nextShotAt = 0;
+  private carYawVisual = 0;
+  private wasDead = false;
+  private frames = 0;
+  private fpsTimer = 0;
+  private fps = 60;
+  private readonly visual = new THREE.Vector3();
+
+  constructor(container: HTMLElement, net: NetClient, audio: GameAudio) {
+    this.net = net;
+    this.audio = audio;
+    this.sceneBundle = createScene(container);
+    this.hud = new Hud(container);
+    this.effects = new Effects(this.sceneBundle.scene);
+    this.input = new InputManager(this.sceneBundle.renderer.domElement, {
+      onChat: () => this.openChat(),
+      onLockChange: (locked) => {
+        this.hud.setLockHint(!locked && !this.chat.isOpen() && this.running);
+      },
+    });
+    this.chat = new ChatUI(container, {
+      onSend: (text) => this.net.sendChat(text),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
+    this.hud.setStatus('Đang kết nối', 'warn');
+  }
+
+  handleWelcome(welcome: WelcomeMessage): void {
+    this.selfId = welcome.id;
+    this.playerName = welcome.profile.name;
+    this.hud.setPlayerName(welcome.profile.name);
+
+    if (!this.initialized) {
+      this.buildWorld(welcome);
+      this.initialized = true;
+    }
+
+    this.clearRemotes();
+    this.clearVehicles();
+    this.timeline = new SnapshotTimeline();
+    this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
+    this.selfSnapshot = null;
+    this.predictor.reset(welcome.spawn.x, welcome.spawn.z, welcome.spawn.yaw);
+    this.visual.set(welcome.spawn.x, 0, welcome.spawn.z);
+    this.carYawVisual = welcome.spawn.yaw;
+    this.camera.yaw = welcome.spawn.yaw;
+    this.camera.pitch = -0.06;
+    this.camera.reset(this.visual);
+    this.accumulator = 0;
+    this.nextShotAt = 0;
+    this.wasDead = false;
+
+    this.chat.addSystem(`Chào mừng ${welcome.profile.name} đến với GTA-VN.`);
+    this.hud.setStatus('Trực tuyến', 'ok');
+    this.start();
+  }
+
+  private buildWorld(welcome: WelcomeMessage): void {
+    const city = getCity(welcome.cfg.worldSeed);
+    this.colliders = city.colliders;
+    this.cityRender = createCityRender(city, this.sceneBundle.scene);
+    this.minimap = new MinimapRenderer(
+      this.hud.minimapCanvas,
+      this.cityRender.mapCanvas,
+      city.size,
+    );
+
+    this.avatar = new Humanoid(welcome.profile.skin);
+    this.avatar.setName(welcome.profile.name);
+    this.avatar.setNameVisible(false);
+    this.sceneBundle.scene.add(this.avatar.group);
+
+    if (city.version !== welcome.cfg.worldVersion) {
+      this.chat.addSystem('Cảnh báo: bản đồ client và server không khớp phiên bản.');
+    }
+  }
+
+  handleSnapshot(snapshot: SnapshotMessage): void {
+    const view = this.timeline.push(snapshot);
+    this.selfSnapshot = snapshot.self;
+    this.predictor.applyServer(snapshot.self, view.vehicles, this.colliders);
+    if (snapshot.ev.length > 0) this.applyEvents(snapshot.ev);
+  }
+
+  handleChat(message: ChatMessage): void {
+    this.chat.addMessage(message.name, message.text, message.id === this.selfId);
+  }
+
+  handleServerError(error: ErrorMessage): void {
+    this.chat.addSystem(`Lỗi: ${error.msg}`);
+  }
+
+  handleStatus(status: NetStatus): void {
+    switch (status) {
+      case 'connecting':
+        this.hud.setStatus('Đang kết nối', 'warn');
+        break;
+      case 'online':
+        this.hud.setStatus('Trực tuyến', 'ok');
+        break;
+      case 'reconnecting':
+        this.hud.setStatus('Đang kết nối lại…', 'warn');
+        break;
+      case 'offline':
+        this.hud.setStatus('Mất kết nối', 'bad');
+        break;
+      default:
+        break;
+    }
+  }
+
+  private start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.input.setEnabled(true);
+    this.lastFrameTime = performance.now();
+    this.rafId = requestAnimationFrame(this.tickFrame);
+  }
+
+  private tickFrame = (time: number): void => {
+    if (!this.running) return;
+    this.rafId = requestAnimationFrame(this.tickFrame);
+    const dt = Math.min(0.1, Math.max(0, (time - this.lastFrameTime) / 1000));
+    this.lastFrameTime = time;
+    this.update(dt, time);
+    this.sceneBundle.render();
+  };
+
+  private update(dt: number, nowMs: number): void {
+    const self = this.selfSnapshot;
+    const controlling = this.input.canControl();
+
+    if (controlling) {
+      const look = this.input.takeLook();
+      this.camera.addMouse(look.dx, look.dy);
+    } else {
+      this.input.takeLook();
+    }
+
+    if (controlling && self && !self.dead) {
+      this.accumulator += dt;
+      let steps = 0;
+      while (this.accumulator >= INPUT_STEP && steps < 5) {
+        this.fixedStep(INPUT_STEP);
+        this.accumulator -= INPUT_STEP;
+        steps += 1;
+      }
+      if (this.accumulator > INPUT_STEP * 3) this.accumulator = 0;
+      this.updateActions(nowMs, self);
+    } else {
+      this.accumulator = 0;
+      this.input.consumeJump();
+      this.input.consumeVehicle();
+      this.input.consumeReload();
+      this.input.takeWeapon();
+      this.input.consumeClick();
+    }
+
+    const inVehicle = (self?.inVehicle ?? 0) !== 0;
+
+    const target = this.predictor.state;
+    const smoothing = inVehicle ? 16 : 20;
+    this.visual.x = damp(this.visual.x, target.x, smoothing, dt);
+    this.visual.y = damp(this.visual.y, target.y, smoothing, dt);
+    this.visual.z = damp(this.visual.z, target.z, smoothing, dt);
+    const errorX = this.visual.x - target.x;
+    const errorY = this.visual.y - target.y;
+    const errorZ = this.visual.z - target.z;
+    if (!Number.isFinite(this.visual.x) || errorX * errorX + errorY * errorY + errorZ * errorZ > 16) {
+      this.visual.set(target.x, target.y, target.z);
+    }
+    this.carYawVisual = this.predictor.car
+      ? angleLerp(this.carYawVisual, this.predictor.car.yaw, 1 - Math.exp(-22 * dt))
+      : this.camera.yaw;
+
+    this.camera.update(this.sceneBundle.camera, this.visual, dt, this.colliders, inVehicle);
+    this.sceneBundle.followPlayer(this.visual.x, this.visual.z);
+
+    if (this.avatar && self) {
+      const visible = !self.dead && self.inVehicle === 0;
+      this.avatar.group.visible = visible;
+      if (visible) {
+        this.avatar.group.position.copy(this.visual);
+        this.avatar.group.rotation.y = this.camera.yaw;
+        this.avatar.setWeapon(self.weapon);
+        const planar = Math.hypot(target.vx, target.vz);
+        this.avatar.update(dt, planar > 0.6, planar > 5.6, !target.onGround);
+      }
+    }
+
+    const dead = self?.dead ?? false;
+    if (dead !== this.wasDead) {
+      this.wasDead = dead;
+      if (!dead) {
+        this.visual.set(target.x, target.y, target.z);
+        this.accumulator = 0;
+        this.camera.reset(this.visual);
+      }
+    }
+
+    this.effects.update(dt);
+    this.syncRemotes(dt, nowMs);
+    this.syncVehicles(dt, nowMs);
+
+    const carSpeed = this.predictor.car?.speed ?? 0;
+    this.audio.engine(carSpeed, VEHICLES[this.predictor.carType].maxSpeed, inVehicle);
+
+    this.updateMinimap();
+    this.updateHud(dt, self);
+    this.updateScoreboard();
+
+    this.hud.setLockHint(!this.input.pointerLocked && !this.chat.isOpen() && this.running);
+  }
+
+  private fixedStep(dt: number): void {
+    const self = this.selfSnapshot;
+    if (!self) return;
+    const forward =
+      (this.input.isKeyDown('KeyW') ? 1 : 0) - (this.input.isKeyDown('KeyS') ? 1 : 0);
+    const strafe =
+      (this.input.isKeyDown('KeyD') ? 1 : 0) - (this.input.isKeyDown('KeyA') ? 1 : 0);
+    const sprint = this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight');
+    const inVehicle = self.inVehicle !== 0;
+    const jump = this.input.consumeJump();
+
+    const message: InputMessage = {
+      t: 'input',
+      seq: (this.inputSeq += 1),
+      dt,
+      forward,
+      strafe,
+      yaw: this.camera.yaw,
+      pitch: this.camera.pitch,
+      jump: inVehicle ? false : jump,
+      sprint,
+      throttle: inVehicle ? forward : 0,
+      steer: inVehicle ? -strafe : 0,
+      handbrake: inVehicle && this.input.isKeyDown('Space'),
+      weapon: this.input.takeWeapon() ?? self.weapon,
+    };
+
+    this.predictor.step(message, this.colliders);
+    this.net.sendInput(message);
+  }
+
+  private updateActions(nowMs: number, self: SelfSnapshot): void {
+    if (this.input.consumeReload()) {
+      this.net.sendReload();
+      this.audio.reload();
+    }
+    if (this.input.consumeVehicle()) {
+      this.net.sendVehicle(self.inVehicle !== 0 ? 'exit' : 'enter');
+      this.audio.vehicleEnter();
+    }
+    this.updateFiring(nowMs, self);
+  }
+
+  private updateFiring(nowMs: number, self: SelfSnapshot): void {
+    const clicked = this.input.consumeClick();
+    if (self.dead || self.inVehicle !== 0) return;
+    if (self.reloadIn > 0 || self.mag <= 0) return;
+
+    const spec = WEAPONS[WEAPON_BY_INDEX[self.weapon] ?? 'pistol'];
+    const want = spec.automatic ? this.input.firing : clicked;
+    if (!want || nowMs < this.nextShotAt) return;
+
+    this.nextShotAt = nowMs + spec.fireInterval * 1000;
+    this.net.sendShoot(this.camera.yaw, this.camera.pitch);
+
+    const cosPitch = Math.cos(this.camera.pitch);
+    const dirX = -Math.sin(this.camera.yaw) * cosPitch;
+    const dirY = Math.sin(this.camera.pitch);
+    const dirZ = -Math.cos(this.camera.yaw) * cosPitch;
+    const rightX = Math.cos(this.camera.yaw);
+    const rightZ = -Math.sin(this.camera.yaw);
+
+    this.effects.muzzle(
+      this.visual.x + rightX * 0.3 + dirX * 0.6,
+      this.visual.y + 1.52,
+      this.visual.z + rightZ * 0.3 + dirZ * 0.6,
+    );
+    this.audio.shoot(spec.index, 1);
+  }
+
+  private syncRemotes(dt: number, nowMs: number): void {
+    const latest = this.timeline.latest;
+    if (!latest) return;
+    const seen = new Set<number>();
+
+    for (const id of latest.players.keys()) {
+      seen.add(id);
+      const pose = this.timeline.samplePlayer(id);
+      if (!pose) continue;
+
+      let remote = this.remotes.get(id);
+      if (!remote) {
+        const roster = this.roster.get(id);
+        const humanoid = new Humanoid(roster?.skin ?? 0);
+        humanoid.setName(roster?.name ?? 'Tay súng');
+        this.sceneBundle.scene.add(humanoid.group);
+        remote = { humanoid, lastSeen: nowMs };
+        this.remotes.set(id, remote);
+      }
+
+      remote.lastSeen = nowMs;
+      remote.humanoid.group.position.set(pose.x, pose.y, pose.z);
+      remote.humanoid.group.rotation.y = pose.yaw;
+      remote.humanoid.setDead((pose.flags & PLAYER_FLAG.dead) !== 0);
+      remote.humanoid.setWeapon(pose.weapon);
+      remote.humanoid.update(
+        dt,
+        (pose.flags & PLAYER_FLAG.moving) !== 0,
+        (pose.flags & PLAYER_FLAG.sprinting) !== 0,
+        (pose.flags & PLAYER_FLAG.airborne) !== 0,
+      );
+      const distance = Math.hypot(pose.x - this.visual.x, pose.z - this.visual.z);
+      remote.humanoid.setNameVisible(distance < 70);
+    }
+
+    for (const [id, remote] of this.remotes) {
+      if (!seen.has(id) && nowMs - remote.lastSeen > 2000) {
+        remote.humanoid.dispose();
+        this.remotes.delete(id);
+      }
+    }
+  }
+
+  private syncVehicles(dt: number, nowMs: number): void {
+    const latest = this.timeline.latest;
+    if (!latest) return;
+    const seen = new Set<number>();
+    const selfVehicle = this.selfSnapshot?.inVehicle ?? 0;
+
+    for (const id of latest.vehicles.keys()) {
+      seen.add(id);
+      const pose = this.timeline.sampleVehicle(id);
+      if (!pose) continue;
+
+      let entry = this.vehicleVisuals.get(id);
+      if (!entry) {
+        const visual = new CarVisual(VEHICLE_BY_INDEX[pose.type] ?? 'sedan', id);
+        this.sceneBundle.scene.add(visual.group);
+        entry = { visual, lastSeen: nowMs };
+        this.vehicleVisuals.set(id, entry);
+      }
+      entry.lastSeen = nowMs;
+      if (id === selfVehicle) continue;
+
+      entry.visual.group.position.set(pose.x, 0, pose.z);
+      entry.visual.group.rotation.y = pose.yaw;
+      entry.visual.update(dt, pose.speed);
+    }
+
+    if (selfVehicle !== 0) {
+      const entry = this.vehicleVisuals.get(selfVehicle);
+      if (entry) {
+        entry.visual.group.position.set(this.visual.x, 0, this.visual.z);
+        entry.visual.group.rotation.y = this.carYawVisual;
+        entry.visual.update(dt, this.predictor.car?.speed ?? 0);
+      }
+    }
+
+    for (const [id, entry] of this.vehicleVisuals) {
+      if (id === selfVehicle) continue;
+      if (!seen.has(id) && nowMs - entry.lastSeen > 2500) {
+        entry.visual.dispose();
+        this.vehicleVisuals.delete(id);
+      }
+    }
+  }
+
+  private updateMinimap(): void {
+    const self = this.selfSnapshot;
+    if (!this.minimap || !self) return;
+
+    const players: MinimapPlayer[] = [
+      { x: this.visual.x, z: this.visual.z, self: true, dead: self.dead },
+    ];
+    const latest = this.timeline.latest;
+    if (latest) {
+      for (const id of latest.players.keys()) {
+        const pose = this.timeline.samplePlayer(id);
+        if (!pose) continue;
+        players.push({
+          x: pose.x,
+          z: pose.z,
+          self: false,
+          dead: (pose.flags & PLAYER_FLAG.dead) !== 0,
+        });
+      }
+    }
+
+    const vehicles: MinimapVehicle[] = [];
+    if (latest) {
+      for (const id of latest.vehicles.keys()) {
+        const pose = this.timeline.sampleVehicle(id);
+        if (pose) vehicles.push({ x: pose.x, z: pose.z });
+      }
+    }
+
+    this.minimap.draw({ x: this.visual.x, z: this.visual.z, yaw: this.camera.yaw }, players, vehicles);
+  }
+
+  private updateHud(dt: number, self: SelfSnapshot | null): void {
+    this.frames += 1;
+    this.fpsTimer += dt;
+    if (this.fpsTimer >= 0.5) {
+      this.fps = this.frames / this.fpsTimer;
+      this.frames = 0;
+      this.fpsTimer = 0;
+    }
+
+    const spec = WEAPONS[WEAPON_BY_INDEX[self?.weapon ?? 0] ?? 'pistol'];
+    this.hud.update({
+      hp: self?.hp ?? 100,
+      money: self?.money ?? 0,
+      weaponLabel: (self?.inVehicle ?? 0) !== 0 ? 'Trong xe' : spec.label,
+      mag: self?.mag ?? 0,
+      reserve: self?.reserve ?? 0,
+      reloading: (self?.reloadIn ?? 0) > 0,
+      dead: self?.dead ?? false,
+      respawnIn: self?.respawnIn ?? 0,
+      ping: this.net.latency,
+      players: this.roster.size,
+      kills: self?.kills ?? 0,
+      deaths: self?.deaths ?? 0,
+      fps: this.fps,
+      inVehicle: (self?.inVehicle ?? 0) !== 0,
+    });
+  }
+
+  private updateScoreboard(): void {
+    const visible = this.input.pointerLocked && this.input.isKeyDown('Tab');
+    if (!visible) {
+      this.hud.setScoreboard([], false);
+      return;
+    }
+    const rows: ScoreRow[] = [];
+    if (this.selfSnapshot) {
+      rows.push({
+        name: this.playerName,
+        kills: this.selfSnapshot.kills,
+        deaths: this.selfSnapshot.deaths,
+        self: true,
+      });
+    }
+    const latest = this.timeline.latest;
+    if (latest) {
+      for (const [id, row] of latest.players) {
+        rows.push({
+          name: this.roster.get(id)?.name ?? `#${id}`,
+          kills: row[8],
+          deaths: row[9],
+          self: false,
+        });
+      }
+    }
+    rows.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    this.hud.setScoreboard(rows, true);
+  }
+
+  private applyEvents(events: GameEvent[]): void {
+    for (const event of events) {
+      switch (event.k) {
+        case 'join': {
+          this.roster.set(event.id, { id: event.id, name: event.name, skin: event.skin, hp: 100 });
+          if (event.id !== this.selfId) this.chat.addSystem(`${event.name} đã vào thành phố.`);
+          break;
+        }
+        case 'leave': {
+          const entry = this.roster.get(event.id);
+          this.roster.delete(event.id);
+          const remote = this.remotes.get(event.id);
+          if (remote) {
+            remote.humanoid.dispose();
+            this.remotes.delete(event.id);
+          }
+          if (event.id !== this.selfId) {
+            this.chat.addSystem(`${entry?.name ?? 'Ai đó'} đã rời thành phố.`);
+          }
+          break;
+        }
+        case 'shot': {
+          this.effects.tracer(
+            { x: event.ox, y: event.oy, z: event.oz },
+            { x: event.ex, y: event.ey, z: event.ez },
+          );
+          this.effects.impact(event.ex, event.ey, event.ez, false);
+          const distance = Math.hypot(event.ox - this.visual.x, event.oz - this.visual.z);
+          if (distance < 95) {
+            this.audio.shoot(event.w, Math.max(0.06, 1 - distance / 95));
+          }
+          break;
+        }
+        case 'hit': {
+          if (event.id === this.selfId) {
+            this.hud.showHitmarker();
+            this.audio.hitMarker();
+          }
+          if (event.target === this.selfId) {
+            this.hud.flashDamage();
+            this.audio.hurt();
+          }
+          const position = this.positionOf(event.target);
+          if (position) this.effects.impact(position.x, position.y, position.z, true);
+          break;
+        }
+        case 'kill': {
+          const weapon = WEAPONS[WEAPON_BY_INDEX[event.weapon] ?? 'pistol'];
+          this.hud.pushKill(
+            this.nameOf(event.id),
+            this.nameOf(event.target),
+            weapon.label.toLowerCase(),
+            event.id === this.selfId || event.target === this.selfId,
+          );
+          if (event.target === this.selfId) this.audio.death();
+          break;
+        }
+        case 'respawn': {
+          if (event.id === this.selfId) {
+            this.visual.set(event.x, event.y, event.z);
+            this.camera.reset(this.visual);
+            this.accumulator = 0;
+            this.nextShotAt = 0;
+          }
+          break;
+        }
+        case 'enter':
+        case 'exit':
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private positionOf(id: number): THREE.Vector3 | null {
+    if (id === this.selfId) {
+      return new THREE.Vector3(this.visual.x, this.visual.y + 1.15, this.visual.z);
+    }
+    const remote = this.remotes.get(id);
+    if (!remote) return null;
+    return new THREE.Vector3(
+      remote.humanoid.group.position.x,
+      remote.humanoid.group.position.y + 1.15,
+      remote.humanoid.group.position.z,
+    );
+  }
+
+  private nameOf(id: number): string {
+    if (id === this.selfId) return this.playerName;
+    return this.roster.get(id)?.name ?? `#${id}`;
+  }
+
+  private openChat(): void {
+    if (!this.running || this.chat.isOpen()) return;
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.chat.show();
+    this.hud.setLockHint(false);
+  }
+
+  private clearRemotes(): void {
+    for (const remote of this.remotes.values()) remote.humanoid.dispose();
+    this.remotes.clear();
+  }
+
+  private clearVehicles(): void {
+    for (const entry of this.vehicleVisuals.values()) entry.visual.dispose();
+    this.vehicleVisuals.clear();
+  }
+
+  dispose(): void {
+    this.running = false;
+    cancelAnimationFrame(this.rafId);
+    this.clearRemotes();
+    this.clearVehicles();
+    this.avatar?.dispose();
+    this.input.dispose();
+    this.effects.clear();
+    this.net.disconnect();
+    this.audio.dispose();
+    this.sceneBundle.renderer.dispose();
+    this.cityRender?.ground.geometry.dispose();
+  }
+}

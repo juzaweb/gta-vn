@@ -1,0 +1,161 @@
+import * as THREE from 'three';
+import { VEHICLES } from '../../shared/config';
+import type { VehicleType } from '../../shared/config';
+
+export class CarVisual {
+  readonly group = new THREE.Group();
+  private readonly wheels: THREE.Mesh[] = [];
+  private readonly disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
+  private readonly wheelRadius: number;
+
+  constructor(type: VehicleType, colorSeed: number) {
+    const spec = VEHICLES[type];
+    const color = spec.colors[Math.abs(colorSeed) % spec.colors.length];
+    const bodyMaterial = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const glassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x1b2733,
+      roughness: 0.15,
+      metalness: 0.65,
+    });
+    const darkMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.9 });
+    this.disposables.push(bodyMaterial, glassMaterial, darkMaterial);
+
+    this.wheelRadius = type === 'truck' ? 0.42 : type === 'sport' ? 0.3 : 0.33;
+    const wheelRadius = this.wheelRadius;
+    const chassisHeight = spec.height * 0.5;
+    const chassisY = wheelRadius + chassisHeight / 2 - 0.08;
+
+    const chassis = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(spec.width, chassisHeight, spec.length)),
+      bodyMaterial,
+    );
+    chassis.position.y = chassisY;
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    this.group.add(chassis);
+
+    if (type === 'truck') {
+      const cabinGeometry = new THREE.BoxGeometry(spec.width * 0.94, spec.height * 0.46, spec.length * 0.28);
+      const cabin = new THREE.Mesh(this.geometry(cabinGeometry), bodyMaterial);
+      cabin.position.set(0, chassisY + chassisHeight / 2 + spec.height * 0.23, -spec.length * 0.3);
+      cabin.castShadow = true;
+      this.group.add(cabin);
+
+      const windshield = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.8, spec.height * 0.24, 0.08)),
+        glassMaterial,
+      );
+      windshield.position.set(0, chassisY + chassisHeight / 2 + spec.height * 0.28, -spec.length * 0.42);
+      this.group.add(windshield);
+
+      const cargo = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.98, spec.height * 0.62, spec.length * 0.5)),
+        new THREE.MeshStandardMaterial({ color: 0x9a9c93, roughness: 0.8 }),
+      );
+      cargo.position.set(0, chassisY + chassisHeight / 2 + spec.height * 0.3, spec.length * 0.2);
+      cargo.castShadow = true;
+      cargo.receiveShadow = true;
+      this.group.add(cargo);
+    } else {
+      const cabinHeight = spec.height * (type === 'sport' ? 0.34 : 0.42);
+      const cabinLength = spec.length * (type === 'sport' ? 0.4 : 0.46);
+      const cabin = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.84, cabinHeight, cabinLength)),
+        bodyMaterial,
+      );
+      cabin.position.set(0, chassisY + chassisHeight / 2 + cabinHeight / 2 - 0.02, spec.length * 0.04);
+      cabin.castShadow = true;
+      this.group.add(cabin);
+
+      const windshield = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.74, cabinHeight * 0.66, 0.06)),
+        glassMaterial,
+      );
+      windshield.position.set(
+        0,
+        cabin.position.y + cabinHeight * 0.04,
+        cabin.position.z - cabinLength / 2 + 0.02,
+      );
+      this.group.add(windshield);
+    }
+
+    const lightMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff2c0,
+      emissive: 0xffe6a0,
+      emissiveIntensity: 1.2,
+      roughness: 0.4,
+    });
+    const tailMaterial = new THREE.MeshStandardMaterial({
+      color: 0xd23b2f,
+      emissive: 0x8a120c,
+      emissiveIntensity: 0.8,
+      roughness: 0.5,
+    });
+    this.disposables.push(lightMaterial, tailMaterial);
+
+    for (const side of [-1, 1]) {
+      const headlight = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.2, 0.14, 0.06)),
+        lightMaterial,
+      );
+      headlight.position.set(
+        side * spec.width * 0.32,
+        chassisY + 0.05,
+        -spec.length / 2 - 0.01,
+      );
+      this.group.add(headlight);
+
+      const taillight = new THREE.Mesh(
+        this.geometry(new THREE.BoxGeometry(spec.width * 0.18, 0.12, 0.05)),
+        tailMaterial,
+      );
+      taillight.position.set(side * spec.width * 0.33, chassisY + 0.06, spec.length / 2 + 0.01);
+      this.group.add(taillight);
+    }
+
+    const wheelGeometry = this.geometry(
+      new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.26, 12),
+    );
+    wheelGeometry.rotateZ(Math.PI / 2);
+    const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.95 });
+    this.disposables.push(wheelMaterial);
+
+    const baseY = wheelRadius;
+    const axleZ = spec.length * 0.32;
+    for (const x of [-1, 1]) {
+      for (const z of [-1, 1]) {
+        const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
+        wheel.position.set(x * (spec.width / 2 - 0.03), baseY, z * axleZ);
+        wheel.castShadow = true;
+        this.group.add(wheel);
+        this.wheels.push(wheel);
+      }
+    }
+
+    this.group.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+  }
+
+  private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
+    this.disposables.push(geometry);
+    return geometry;
+  }
+
+  update(dt: number, speed: number): void {
+    const spin = (speed * dt) / this.wheelRadius;
+    for (const wheel of this.wheels) wheel.rotation.x -= spin;
+  }
+
+  dispose(): void {
+    this.group.parent?.remove(this.group);
+    for (const item of this.disposables) item.dispose();
+  }
+}

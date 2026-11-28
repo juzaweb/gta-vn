@@ -1,0 +1,193 @@
+export const PROTOCOL_VERSION = 2;
+
+export const SERVER_PORT = 3001;
+export const DEFAULT_STATIC_DIR = 'dist';
+export const DEFAULT_DB_FILE = 'data/gta-vn.db';
+
+export const TICK_RATE = 20;
+export const TICK_MS = 1000 / TICK_RATE;
+export const SNAPSHOT_RATE = TICK_RATE;
+export const INPUT_RATE = 30;
+export const INPUT_STEP = 1 / INPUT_RATE;
+export const INTEREST_RADIUS = 120;
+export const INTEREST_RADIUS_SQ = INTEREST_RADIUS * INTEREST_RADIUS;
+export const MAX_PLAYERS = 64;
+export const MAX_MESSAGE_BYTES = 4096;
+export const MAX_VEHICLES = 48;
+export const CHAT_MAX_LENGTH = 200;
+export const CHAT_MIN_INTERVAL_MS = 900;
+
+export interface WorldConfig {
+  seed: number;
+  blocksX: number;
+  blocksZ: number;
+  blockSize: number;
+  roadWidth: number;
+  sidewalk: number;
+}
+
+export const WORLD: WorldConfig = {
+  seed: 1337,
+  blocksX: 8,
+  blocksZ: 8,
+  blockSize: 56,
+  roadWidth: 16,
+  sidewalk: 3,
+};
+
+export const PLAYER = {
+  radius: 0.4,
+  height: 1.8,
+  eyeHeight: 1.62,
+  walkSpeed: 4.3,
+  sprintSpeed: 7.6,
+  accel: 28,
+  airAccel: 7,
+  friction: 14,
+  jumpSpeed: 6.4,
+  gravity: 22,
+  maxHealth: 100,
+  respawnDelay: 4,
+  startMoney: 500,
+  killReward: 50,
+  enterVehicleDistance: 4,
+} as const;
+
+export type WeaponId = 'pistol' | 'smg';
+
+export interface WeaponSpec {
+  index: number;
+  label: string;
+  damage: number;
+  fireInterval: number;
+  magSize: number;
+  reserveMax: number;
+  reloadTime: number;
+  range: number;
+  spread: number;
+  pellets: number;
+  automatic: boolean;
+}
+
+export const WEAPONS: Record<WeaponId, WeaponSpec> = {
+  pistol: {
+    index: 0,
+    label: 'Súng lục',
+    damage: 24,
+    fireInterval: 0.32,
+    magSize: 12,
+    reserveMax: 96,
+    reloadTime: 1.15,
+    range: 110,
+    spread: 0.012,
+    pellets: 1,
+    automatic: false,
+  },
+  smg: {
+    index: 1,
+    label: 'Tiểu liên',
+    damage: 11,
+    fireInterval: 0.085,
+    magSize: 30,
+    reserveMax: 240,
+    reloadTime: 1.6,
+    range: 85,
+    spread: 0.032,
+    pellets: 1,
+    automatic: true,
+  },
+};
+
+export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg'];
+export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg'];
+
+export type VehicleType = 'sedan' | 'sport' | 'truck';
+
+export interface VehicleSpec {
+  index: number;
+  label: string;
+  maxSpeed: number;
+  accel: number;
+  brake: number;
+  reverseMax: number;
+  steerRate: number;
+  drag: number;
+  radius: number;
+  length: number;
+  width: number;
+  height: number;
+  colors: number[];
+}
+
+export const VEHICLES: Record<VehicleType, VehicleSpec> = {
+  sedan: {
+    index: 0,
+    label: 'Sedan',
+    maxSpeed: 26,
+    accel: 9.5,
+    brake: 18,
+    reverseMax: 8,
+    steerRate: 1.9,
+    drag: 0.55,
+    radius: 1.45,
+    length: 4.4,
+    width: 1.9,
+    height: 1.35,
+    colors: [0xb8c4cc, 0x2f6f8f, 0x8f2f2f, 0x2f8f5a, 0xd8d2c4, 0x3a3f47],
+  },
+  sport: {
+    index: 1,
+    label: 'Sport',
+    maxSpeed: 34,
+    accel: 14,
+    brake: 21,
+    reverseMax: 9,
+    steerRate: 2.05,
+    drag: 0.48,
+    radius: 1.4,
+    length: 4.5,
+    width: 1.95,
+    height: 1.15,
+    colors: [0xf0b429, 0xd94f2b, 0x1f1f24, 0x2f5fd0, 0xe8e8e8],
+  },
+  truck: {
+    index: 2,
+    label: 'Xe tải',
+    maxSpeed: 20,
+    accel: 6.5,
+    brake: 13,
+    reverseMax: 6,
+    steerRate: 1.35,
+    drag: 0.72,
+    radius: 1.75,
+    length: 5.8,
+    width: 2.2,
+    height: 2.1,
+    colors: [0x6d6f61, 0x8a3b2d, 0x3f5a6b, 0xb0a888],
+  },
+};
+
+export const VEHICLE_ORDER: VehicleType[] = ['sedan', 'sport', 'truck'];
+export const VEHICLE_BY_INDEX: VehicleType[] = ['sedan', 'sport', 'truck'];
+
+export const SKIN_COLORS = [
+  0xe8b48a, 0x8f5b3a, 0xd9a06a, 0x6b4630, 0xf0cfa8, 0x5c4033, 0xd8a382, 0x9c6b4a,
+];
+
+export const PLAYER_FLAG = {
+  moving: 1,
+  sprinting: 2,
+  airborne: 4,
+  dead: 8,
+  inVehicle: 16,
+  reloading: 32,
+} as const;
+
+export const RATE_LIMITS = {
+  messagesPerSecond: 90,
+  inputsPerSecond: 45,
+  simSecondsPerSecond: 1.25,
+  simBudgetMax: 2,
+  joinTimeoutMs: 10000,
+  heartbeatMs: 15000,
+} as const;

@@ -1,0 +1,400 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { generateCity } from '../shared/city';
+import { PLAYER } from '../shared/config';
+import { GameRoom } from '../server/room';
+import type { PlayerConnection } from '../server/room';
+import { ProfileStore } from '../server/persistence';
+import { createGameServer } from '../server/gameServer';
+import type { GameServer } from '../server/gameServer';
+import type { ServerMessage, SnapshotMessage } from '../shared/protocol';
+
+const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaa';
+const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbb';
+
+function fakeConnection(messages: ServerMessage[]): PlayerConnection {
+  return {
+    send: (data: string) => {
+      messages.push(JSON.parse(data) as ServerMessage);
+    },
+    close: () => undefined,
+  };
+}
+
+function inputFor(seq: number, overrides: Record<string, unknown> = {}) {
+  return {
+    t: 'input',
+    seq,
+    dt: 1 / 30,
+    forward: 1,
+    strafe: 0,
+    yaw: 0,
+    pitch: 0,
+    jump: false,
+    sprint: false,
+    throttle: 0,
+    steer: 0,
+    handbrake: false,
+    weapon: 0,
+    ...overrides,
+  };
+}
+
+describe('game room', () => {
+  it('starts vehicles from parking spots and welcomes players', () => {
+    const store = new ProfileStore(':memory:');
+    const messages: ServerMessage[] = [];
+    const room = new GameRoom(store);
+    const player = room.addPlayer(fakeConnection(messages), TOKEN_A, 'Tester');
+    expect(room.vehicles.size).toBeGreaterThan(0);
+    expect(messages[0].t).toBe('welcome');
+    if (messages[0].t === 'welcome') {
+      expect(messages[0].id).toBe(player.id);
+      expect(messages[0].profile.name).toBe('Tester');
+    }
+    store.close();
+  });
+
+  it('moves a player with inputs and stops unauthorized fast inputs', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Runner');
+    const startZ = player.move.z;
+    for (let seq = 1; seq <= 10; seq++) room.handleInput(player, inputFor(seq));
+    expect(player.move.z).toBeLessThan(startZ);
+    const before = player.move.z;
+    for (let seq = 11; seq <= 200; seq++) room.handleInput(player, inputFor(seq));
+    expect(Math.abs(player.move.z - before)).toBeLessThan(40);
+    store.close();
+  });
+
+  it('damages, kills and respawns players', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 1000;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Shooter');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Victim');
+    victim.move.x = shooter.move.x;
+    victim.move.z = shooter.move.z - 4;
+    victim.move.yaw = 0;
+    shooter.move.yaw = 0;
+    for (let i = 0; i < 5; i++) {
+      room.handleShoot(shooter, 0, 0);
+      clock += 0.4;
+    }
+    expect(victim.dead).toBe(true);
+    expect(shooter.kills).toBe(1);
+    expect(victim.deaths).toBe(1);
+    expect(shooter.money).toBe(PLAYER.startMoney + PLAYER.killReward);
+    clock += PLAYER.respawnDelay + 0.1;
+    room.tick();
+    expect(victim.dead).toBe(false);
+    expect(victim.hp).toBe(PLAYER.maxHealth);
+    store.close();
+  });
+
+  it('rejects shots through walls', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Shooter');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Victim');
+    const building = room.city.buildings[0];
+    shooter.move.x = building.x;
+    shooter.move.z = building.z + building.d / 2 + 1.2;
+    shooter.move.yaw = 0;
+    victim.move.x = building.x;
+    victim.move.z = building.z - building.d / 2 - 1.2;
+    room.handleShoot(shooter, 0, 0);
+    expect(victim.hp).toBe(PLAYER.maxHealth);
+    store.close();
+  });
+
+  it('spawns new players apart from each other', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const first = room.addPlayer(fakeConnection([]), TOKEN_A, 'Một');
+    const second = room.addPlayer(fakeConnection([]), TOKEN_B, 'Hai');
+    const distance = Math.hypot(first.move.x - second.move.x, first.move.z - second.move.z);
+    expect(distance).toBeGreaterThan(5);
+    store.close();
+  });
+
+  it('lets a player enter and drive an unoccupied vehicle, and blocks a second driver', () => {
+    const store = new ProfileStore(':memory:');
+    const room = new GameRoom(store);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Driver');
+    const other = room.addPlayer(fakeConnection([]), TOKEN_B, 'Other');
+    const vehicle = [...room.vehicles.values()][0];
+
+    player.move.x = vehicle.car.x + 0.4;
+    player.move.z = vehicle.car.z;
+    room.handleVehicle(player, 'enter');
+    expect(player.vehicleId).toBe(vehicle.id);
+    expect(vehicle.driverId).toBe(player.id);
+
+    other.move.x = vehicle.car.x;
+    other.move.z = vehicle.car.z + 0.5;
+    room.handleVehicle(other, 'enter');
+    expect(other.vehicleId).toBeNull();
+    expect(vehicle.driverId).toBe(player.id);
+
+    const beforeX = vehicle.car.x;
+    const beforeZ = vehicle.car.z;
+    for (let seq = 1; seq <= 10; seq++) {
+      room.handleInput(player, inputFor(seq, { throttle: 1, steer: 0 }));
+    }
+    expect(Math.hypot(vehicle.car.x - beforeX, vehicle.car.z - beforeZ)).toBeGreaterThan(0.2);
+
+    room.handleShoot(player, 0, 0);
+    expect(room.events.some((event) => event.k === 'shot')).toBe(false);
+
+    room.handleVehicle(player, 'exit');
+    expect(player.vehicleId).toBeNull();
+    expect(vehicle.driverId).toBeNull();
+    store.close();
+  });
+
+  it('relocates a saved position that is inside a building', () => {
+    const store = new ProfileStore(':memory:');
+    const city = generateCity();
+    const building = city.buildings[0];
+    store.save({
+      token: TOKEN_A,
+      name: 'Stuck',
+      money: 100,
+      skin: 1,
+      x: building.x,
+      z: building.z,
+      yaw: 0,
+    });
+    const room = new GameRoom(store);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Stuck');
+    const inside = Math.abs(player.move.x - building.x) < building.w / 2 && Math.abs(player.move.z - building.z) < building.d / 2;
+    expect(inside).toBe(false);
+    store.close();
+  });
+});
+
+class TestClient {
+  readonly messages: ServerMessage[] = [];
+  private waiters: Array<{ check: (messages: ServerMessage[]) => boolean; resolve: () => void }> = [];
+  private readonly ws: WebSocket;
+  id = 0;
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.on('message', (data) => {
+      const message = JSON.parse(data.toString()) as ServerMessage;
+      this.messages.push(message);
+      if (message.t === 'welcome') this.id = message.id;
+      this.flush();
+    });
+  }
+
+  static connect(port: number): Promise<TestClient> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      ws.once('open', () => resolve(new TestClient(ws)));
+      ws.once('error', reject);
+    });
+  }
+
+  send(message: unknown): void {
+    this.ws.send(JSON.stringify(message));
+  }
+
+  join(token: string, name: string): void {
+    this.send({ t: 'join', token, name });
+  }
+
+  private flush(): void {
+    for (const waiter of [...this.waiters]) {
+      if (waiter.check(this.messages)) {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        waiter.resolve();
+      }
+    }
+  }
+
+  waitFor<T extends ServerMessage>(
+    predicate: (message: ServerMessage) => message is T,
+    timeoutMs = 3000,
+  ): Promise<T> {
+    const existing = this.messages.find(predicate);
+    if (existing) return Promise.resolve(existing);
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((waiter) => waiter !== entry);
+        reject(new Error('timed out waiting for message'));
+      }, timeoutMs);
+      const entry = {
+        check: (messages: ServerMessage[]) => messages.some(predicate),
+        resolve: () => {
+          clearTimeout(timer);
+          const found = this.messages.find(predicate);
+          if (found) resolve(found as T);
+          else reject(new Error('message missing'));
+        },
+      };
+      this.waiters.push(entry);
+    });
+  }
+
+  lastSnapshot(): SnapshotMessage | undefined {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const message = this.messages[i];
+      if (message.t === 'snap') return message;
+    }
+    return undefined;
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+describe('game server integration', () => {
+  let server: GameServer | null = null;
+  let clients: TestClient[] = [];
+
+  afterEach(async () => {
+    for (const client of clients) client.close();
+    clients = [];
+    if (server) await server.close();
+    server = null;
+  });
+
+  it('accepts two players and syncs movement and chat', async () => {
+    server = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dbFile: ':memory:',
+      staticDir: 'dist',
+      tickMs: 20,
+      logger: () => undefined,
+    });
+
+    const a = await TestClient.connect(server.port);
+    const b = await TestClient.connect(server.port);
+    clients.push(a, b);
+
+    a.join(TOKEN_A, 'Anh A');
+    b.join(TOKEN_B, 'Chị B');
+
+    const welcomeA = await a.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
+    const welcomeB = await b.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
+    expect(welcomeA.id).not.toBe(welcomeB.id);
+    expect(welcomeB.roster.some((entry) => entry.name === 'Anh A')).toBe(true);
+
+    const start = welcomeA.spawn;
+    for (let seq = 1; seq <= 12; seq++) {
+      a.send({
+        t: 'input',
+        seq,
+        dt: 1 / 30,
+        forward: 1,
+        strafe: 0,
+        yaw: 0,
+        pitch: 0,
+        jump: false,
+        sprint: false,
+        throttle: 0,
+        steer: 0,
+        handbrake: false,
+        weapon: 0,
+      });
+    }
+
+    const moved = await a.waitFor((m): m is SnapshotMessage => {
+      if (m.t !== 'snap') return false;
+      return Math.abs(m.self.z - start.z) > 0.3;
+    });
+    expect(moved.self.id).toBe(welcomeA.id);
+    expect(moved.self.seq).toBeGreaterThanOrEqual(12);
+
+    const seesA = await b.waitFor((m): m is SnapshotMessage => {
+      if (m.t !== 'snap') return false;
+      return m.p.some((row) => row[0] === welcomeA.id);
+    });
+    const rowA = seesA.p.find((row) => row[0] === welcomeA.id);
+    expect(rowA).toBeDefined();
+
+    a.send({ t: 'chat', text: 'Chào thành phố!' });
+    const chat = await b.waitFor((m) => m.t === 'chat');
+    if (chat.t === 'chat') {
+      expect(chat.text).toBe('Chào thành phố!');
+      expect(chat.name).toBe('Anh A');
+    }
+  });
+
+  it('keeps the connection alive on invalid input and removes players on disconnect', async () => {
+    server = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dbFile: ':memory:',
+      staticDir: 'dist',
+      tickMs: 20,
+      logger: () => undefined,
+    });
+
+    const a = await TestClient.connect(server.port);
+    const b = await TestClient.connect(server.port);
+    clients.push(a, b);
+
+    a.join(TOKEN_A, 'Lỗi');
+    b.join(TOKEN_B, 'Xem');
+    await a.waitFor((m) => m.t === 'welcome');
+    const welcomeB = await b.waitFor((m) => m.t === 'welcome');
+
+    a.send({ t: 'input', seq: 1, dt: 99 });
+    const error = await a.waitFor((m) => m.t === 'error');
+    expect(error.t).toBe('error');
+
+    a.close();
+    clients = clients.filter((client) => client !== a);
+    const left = await b.waitFor((m): m is SnapshotMessage => {
+      if (m.t !== 'snap') return false;
+      return !m.p.some((row) => row[0] === welcomeB.id) && m.ev.some((event) => event.k === 'leave');
+    });
+    expect(left.ev.some((event) => event.k === 'leave')).toBe(true);
+  });
+});
+
+describe('profile persistence', () => {
+  it('stores money and position across store instances', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-'));
+    const file = path.join(dir, 'players.db');
+    try {
+      const store = new ProfileStore(file);
+      const profile = store.load(TOKEN_A, 'Lưu Trữ');
+      profile.money = 1234;
+      profile.x = 12.5;
+      profile.z = -8.25;
+      profile.yaw = 1.2;
+      store.save(profile);
+      store.close();
+
+      const reopened = new ProfileStore(file);
+      const loaded = reopened.load(TOKEN_A, 'Khác');
+      expect(loaded.money).toBe(1234);
+      expect(loaded.x).toBeCloseTo(12.5);
+      expect(loaded.z).toBeCloseTo(-8.25);
+      expect(loaded.skin).toBe(profile.skin);
+      reopened.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('creates a starting profile once', () => {
+    const store = new ProfileStore(':memory:');
+    const profile = store.load(TOKEN_B, 'Mới');
+    expect(profile.money).toBe(PLAYER.startMoney);
+    const second = store.load(TOKEN_B, 'Mới');
+    expect(second).toEqual(profile);
+    store.close();
+  });
+});

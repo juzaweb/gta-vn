@@ -1,0 +1,202 @@
+import { TICK_MS } from '../../shared/config';
+import { angleLerp, clamp, lerp } from '../../shared/math';
+import type {
+  GameEvent,
+  PlayerRow,
+  SelfSnapshot,
+  SnapshotMessage,
+  VehicleRow,
+} from '../../shared/protocol';
+
+export const INTERP_DELAY_MS = 100;
+
+export interface SnapshotView {
+  tick: number;
+  time: number;
+  self: SelfSnapshot;
+  players: Map<number, PlayerRow>;
+  vehicles: Map<number, VehicleRow>;
+  events: GameEvent[];
+}
+
+export interface PlayerPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  weapon: number;
+  flags: number;
+  kills: number;
+  deaths: number;
+}
+
+export interface VehiclePose {
+  x: number;
+  z: number;
+  yaw: number;
+  type: number;
+  speed: number;
+  driverId: number;
+}
+
+function playerPose(row: PlayerRow): PlayerPose {
+  return {
+    x: row[1],
+    y: row[2],
+    z: row[3],
+    yaw: row[4],
+    hp: row[5],
+    weapon: row[6],
+    flags: row[7],
+    kills: row[8],
+    deaths: row[9],
+  };
+}
+
+function vehiclePose(row: VehicleRow): VehiclePose {
+  return {
+    x: row[2],
+    z: row[4],
+    yaw: row[5],
+    type: row[1],
+    speed: row[6],
+    driverId: row[7],
+  };
+}
+
+export class SnapshotTimeline {
+  latest: SnapshotView | null = null;
+  lastReceiveAt = 0;
+
+  private views: SnapshotView[] = [];
+
+  push(message: SnapshotMessage): SnapshotView {
+    const view: SnapshotView = {
+      tick: message.tick,
+      time: message.tick * TICK_MS,
+      self: message.self,
+      players: new Map(message.p.map((row) => [row[0], row])),
+      vehicles: new Map(message.v.map((row) => [row[0], row])),
+      events: message.ev,
+    };
+    this.views.push(view);
+    this.latest = view;
+    this.lastReceiveAt = performance.now();
+    while (this.views.length > 40) this.views.shift();
+    return view;
+  }
+
+  get renderTime(): number {
+    return this.latest ? this.latest.time - INTERP_DELAY_MS : 0;
+  }
+
+  get self(): SelfSnapshot | null {
+    return this.latest ? this.latest.self : null;
+  }
+
+  latestPlayerIds(): number[] {
+    return this.latest ? [...this.latest.players.keys()] : [];
+  }
+
+  latestVehicleIds(): number[] {
+    return this.latest ? [...this.latest.vehicles.keys()] : [];
+  }
+
+  hasPlayer(id: number): boolean {
+    return this.latest ? this.latest.players.has(id) : false;
+  }
+
+  hasVehicle(id: number): boolean {
+    return this.latest ? this.latest.vehicles.has(id) : false;
+  }
+
+  samplePlayer(id: number): PlayerPose | null {
+    const rt = this.renderTime;
+    let a: PlayerRow | null = null;
+    let at = 0;
+    let b: PlayerRow | null = null;
+    let bt = 0;
+
+    for (let i = this.views.length - 1; i >= 0; i--) {
+      const view = this.views[i];
+      const row = view.players.get(id);
+      if (!row) continue;
+      if (view.time <= rt) {
+        a = row;
+        at = view.time;
+        break;
+      }
+    }
+    for (let i = 0; i < this.views.length; i++) {
+      const view = this.views[i];
+      const row = view.players.get(id);
+      if (!row) continue;
+      if (view.time > rt) {
+        b = row;
+        bt = view.time;
+        break;
+      }
+    }
+
+    if (!a && !b) return null;
+    if (!a) return playerPose(b!);
+    if (!b) return playerPose(a);
+    const t = clamp((rt - at) / Math.max(1, bt - at), 0, 1);
+    const poseB = playerPose(b);
+    return {
+      x: lerp(a[1], poseB.x, t),
+      y: lerp(a[2], poseB.y, t),
+      z: lerp(a[3], poseB.z, t),
+      yaw: angleLerp(a[4], poseB.yaw, t),
+      hp: poseB.hp,
+      weapon: poseB.weapon,
+      flags: poseB.flags,
+      kills: poseB.kills,
+      deaths: poseB.deaths,
+    };
+  }
+
+  sampleVehicle(id: number): VehiclePose | null {
+    const rt = this.renderTime;
+    let a: VehicleRow | null = null;
+    let at = 0;
+    let b: VehicleRow | null = null;
+    let bt = 0;
+
+    for (let i = this.views.length - 1; i >= 0; i--) {
+      const view = this.views[i];
+      const row = view.vehicles.get(id);
+      if (!row) continue;
+      if (view.time <= rt) {
+        a = row;
+        at = view.time;
+        break;
+      }
+    }
+    for (let i = 0; i < this.views.length; i++) {
+      const view = this.views[i];
+      const row = view.vehicles.get(id);
+      if (!row) continue;
+      if (view.time > rt) {
+        b = row;
+        bt = view.time;
+        break;
+      }
+    }
+
+    if (!a && !b) return null;
+    if (!a) return vehiclePose(b!);
+    if (!b) return vehiclePose(a);
+    const t = clamp((rt - at) / Math.max(1, bt - at), 0, 1);
+    const poseB = vehiclePose(b);
+    return {
+      x: lerp(a[2], poseB.x, t),
+      z: lerp(a[4], poseB.z, t),
+      yaw: angleLerp(a[5], poseB.yaw, t),
+      type: poseB.type,
+      speed: poseB.speed,
+      driverId: poseB.driverId,
+    };
+  }
+}

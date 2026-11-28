@@ -1,0 +1,286 @@
+import { CHAT_MAX_LENGTH } from './config';
+
+export interface InputMessage {
+  t: 'input';
+  seq: number;
+  dt: number;
+  forward: number;
+  strafe: number;
+  yaw: number;
+  pitch: number;
+  jump: boolean;
+  sprint: boolean;
+  throttle: number;
+  steer: number;
+  handbrake: boolean;
+  weapon: number;
+}
+
+export interface JoinMessage {
+  t: 'join';
+  token: string;
+  name: string;
+}
+
+export interface ShootMessage {
+  t: 'shoot';
+  seq: number;
+  yaw: number;
+  pitch: number;
+}
+
+export interface VehicleMessage {
+  t: 'vehicle';
+  action: 'enter' | 'exit';
+}
+
+export interface ChatInputMessage {
+  t: 'chat';
+  text: string;
+}
+
+export interface ReloadMessage {
+  t: 'reload';
+}
+
+export interface PingMessage {
+  t: 'ping';
+  ts: number;
+}
+
+export type ClientMessage =
+  | InputMessage
+  | JoinMessage
+  | ShootMessage
+  | VehicleMessage
+  | ChatInputMessage
+  | ReloadMessage
+  | PingMessage;
+
+export type PlayerRow = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+export type VehicleRow = [number, number, number, number, number, number, number, number];
+
+export interface SelfSnapshot {
+  id: number;
+  seq: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  hp: number;
+  money: number;
+  weapon: number;
+  mag: number;
+  reserve: number;
+  reloadIn: number;
+  dead: boolean;
+  respawnIn: number;
+  inVehicle: number;
+  kills: number;
+  deaths: number;
+}
+
+export type GameEvent =
+  | { k: 'shot'; id: number; w: number; ox: number; oy: number; oz: number; ex: number; ey: number; ez: number }
+  | { k: 'hit'; id: number; target: number; dmg: number }
+  | { k: 'kill'; id: number; target: number; weapon: number }
+  | { k: 'join'; id: number; name: string; skin: number }
+  | { k: 'leave'; id: number }
+  | { k: 'enter'; id: number; v: number }
+  | { k: 'exit'; id: number; v: number }
+  | { k: 'respawn'; id: number; x: number; y: number; z: number };
+
+export interface SnapshotMessage {
+  t: 'snap';
+  tick: number;
+  self: SelfSnapshot;
+  p: PlayerRow[];
+  v: VehicleRow[];
+  ev: GameEvent[];
+}
+
+export interface RosterEntry {
+  id: number;
+  name: string;
+  skin: number;
+  hp: number;
+}
+
+export interface WelcomeMessage {
+  t: 'welcome';
+  id: number;
+  version: number;
+  tick: number;
+  cfg: {
+    tickRate: number;
+    inputStep: number;
+    interest: number;
+    maxPlayers: number;
+    worldSeed: number;
+    worldSize: number;
+    worldVersion: string;
+  };
+  profile: { name: string; money: number; skin: number };
+  spawn: { x: number; z: number; yaw: number };
+  roster: RosterEntry[];
+}
+
+export interface ChatMessage {
+  t: 'chat';
+  id: number;
+  name: string;
+  text: string;
+  ts: number;
+}
+
+export interface PongMessage {
+  t: 'pong';
+  ts: number;
+  tick: number;
+}
+
+export interface ErrorMessage {
+  t: 'error';
+  code: string;
+  msg: string;
+}
+
+export type ServerMessage = SnapshotMessage | WelcomeMessage | ChatMessage | PongMessage | ErrorMessage;
+
+export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error: string };
+
+const TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const NAME_RE = /^[\p{L}\p{N} _.-]{2,16}$/u;
+
+export function sanitizeName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const sliced = Array.from(cleaned).slice(0, 16).join('');
+  if (!NAME_RE.test(sliced)) return null;
+  return sliced;
+}
+
+export function sanitizeChat(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (cleaned.length === 0) return null;
+  return Array.from(cleaned).slice(0, CHAT_MAX_LENGTH).join('');
+}
+
+function isNum(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isBool(value: unknown): value is boolean {
+  return typeof value === 'boolean';
+}
+
+function isInt(value: unknown): value is number {
+  return isNum(value) && Number.isInteger(value);
+}
+
+function inRange(value: unknown, min: number, max: number): value is number {
+  return isNum(value) && value >= min && value <= max;
+}
+
+function obj(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+export function parseClientMessage(raw: string): ParseResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'invalid-json' };
+  }
+  const msg = obj(parsed);
+  if (!msg) return { ok: false, error: 'invalid-message' };
+
+  switch (msg.t) {
+    case 'join': {
+      if (typeof msg.token !== 'string' || !TOKEN_RE.test(msg.token)) {
+        return { ok: false, error: 'invalid-token' };
+      }
+      const name = sanitizeName(msg.name);
+      if (!name) return { ok: false, error: 'invalid-name' };
+      return { ok: true, msg: { t: 'join', token: msg.token, name } };
+    }
+    case 'input': {
+      if (
+        !isInt(msg.seq) ||
+        msg.seq < 1 ||
+        !inRange(msg.dt, 0.001, 0.1) ||
+        !inRange(msg.forward, -1, 1) ||
+        !inRange(msg.strafe, -1, 1) ||
+        !isNum(msg.yaw) ||
+        !inRange(msg.pitch, -1.5, 1.5) ||
+        !isBool(msg.jump) ||
+        !isBool(msg.sprint) ||
+        !inRange(msg.throttle, -1, 1) ||
+        !inRange(msg.steer, -1, 1) ||
+        !isBool(msg.handbrake) ||
+        !isInt(msg.weapon)
+      ) {
+        return { ok: false, error: 'invalid-input' };
+      }
+      return {
+        ok: true,
+        msg: {
+          t: 'input',
+          seq: msg.seq,
+          dt: msg.dt,
+          forward: msg.forward,
+          strafe: msg.strafe,
+          yaw: msg.yaw,
+          pitch: msg.pitch,
+          jump: msg.jump,
+          sprint: msg.sprint,
+          throttle: msg.throttle,
+          steer: msg.steer,
+          handbrake: msg.handbrake,
+          weapon: msg.weapon === 1 ? 1 : 0,
+        },
+      };
+    }
+    case 'shoot': {
+      if (!isInt(msg.seq) || msg.seq < 1 || !isNum(msg.yaw) || !inRange(msg.pitch, -1.5, 1.5)) {
+        return { ok: false, error: 'invalid-shoot' };
+      }
+      return { ok: true, msg: { t: 'shoot', seq: msg.seq, yaw: msg.yaw, pitch: msg.pitch } };
+    }
+    case 'vehicle': {
+      if (msg.action !== 'enter' && msg.action !== 'exit') {
+        return { ok: false, error: 'invalid-vehicle' };
+      }
+      return { ok: true, msg: { t: 'vehicle', action: msg.action } };
+    }
+    case 'chat': {
+      const text = sanitizeChat(msg.text);
+      if (!text) return { ok: false, error: 'invalid-chat' };
+      return { ok: true, msg: { t: 'chat', text } };
+    }
+    case 'reload':
+      return { ok: true, msg: { t: 'reload' } };
+    case 'ping': {
+      if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };
+      return { ok: true, msg: { t: 'ping', ts: msg.ts } };
+    }
+    default:
+      return { ok: false, error: 'unknown-type' };
+  }
+}

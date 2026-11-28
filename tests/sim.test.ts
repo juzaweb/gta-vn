@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'vitest';
+import { makeAabb } from '../shared/math';
+import { createPlayerState, stepPlayer } from '../shared/sim/player';
+import type { FootInput } from '../shared/sim/player';
+import { createCarState, stepVehicle } from '../shared/sim/vehicle';
+import {
+  applySpread,
+  castShot,
+  consumeShot,
+  createLoadout,
+  reloadRemaining,
+  startReload,
+  tickWeapon,
+} from '../shared/sim/combat';
+import { SpatialHash } from '../shared/sim/spatial';
+import { WEAPONS } from '../shared/config';
+
+const DT = 1 / 30;
+
+function footInput(overrides: Partial<FootInput> = {}): FootInput {
+  return {
+    forward: 0,
+    strafe: 0,
+    jump: false,
+    sprint: false,
+    dt: DT,
+    yaw: 0,
+    pitch: 0,
+    ...overrides,
+  };
+}
+
+describe('player movement', () => {
+  it('stops at a wall instead of passing through', () => {
+    const wall = makeAabb(0, -2, 6, 1, 10);
+    const state = createPlayerState(0, 0);
+    for (let i = 0; i < 60; i++) stepPlayer(state, footInput({ forward: 1 }), [wall]);
+    expect(state.z).toBeGreaterThan(-1.2);
+    expect(state.z).toBeLessThan(-0.9);
+  });
+
+  it('slides along a wall when moving diagonally', () => {
+    const wall = makeAabb(0, -2, 20, 1, 10);
+    const state = createPlayerState(0, 0);
+    for (let i = 0; i < 60; i++) {
+      stepPlayer(state, footInput({ forward: 1, strafe: 1 }), [wall]);
+    }
+    expect(state.x).toBeGreaterThan(2);
+    expect(state.z).toBeGreaterThan(-1.2);
+  });
+
+  it('jumps and lands back on the ground', () => {
+    const state = createPlayerState(0, 0);
+    stepPlayer(state, footInput({ jump: true }), []);
+    expect(state.onGround).toBe(false);
+    expect(state.y).toBeGreaterThan(0);
+    for (let i = 0; i < 60; i++) stepPlayer(state, footInput(), []);
+    expect(state.y).toBe(0);
+    expect(state.onGround).toBe(true);
+  });
+
+  it('falls under gravity', () => {
+    const state = createPlayerState(0, 0);
+    state.y = 5;
+    state.onGround = false;
+    for (let i = 0; i < 90; i++) stepPlayer(state, footInput(), []);
+    expect(state.y).toBe(0);
+    expect(state.vy).toBe(0);
+  });
+
+  it('walks at a limited speed', () => {
+    const state = createPlayerState(0, 0);
+    for (let i = 0; i < 30; i++) stepPlayer(state, footInput({ forward: 1 }), []);
+    expect(Math.hypot(state.vx, state.vz)).toBeLessThanOrEqual(4.4);
+  });
+});
+
+describe('vehicle physics', () => {
+  it('accelerates when throttling', () => {
+    const car = createCarState(0, 0, 0);
+    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', []);
+    expect(car.speed).toBeGreaterThan(5);
+    expect(car.z).toBeLessThan(-2);
+  });
+
+  it('cannot exceed top speed', () => {
+    const car = createCarState(0, 0, 0);
+    for (let i = 0; i < 300; i++) {
+      stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sport', []);
+    }
+    expect(car.speed).toBeLessThanOrEqual(34.01);
+  });
+
+  it('turns while moving', () => {
+    const car = createCarState(0, 0, 0);
+    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', []);
+    const yawBefore = car.yaw;
+    for (let i = 0; i < 30; i++) {
+      stepVehicle(car, { throttle: 1, steer: 1, handbrake: false, dt: DT }, 'sedan', []);
+    }
+    expect(Math.abs(car.yaw - yawBefore)).toBeGreaterThan(0.1);
+  });
+
+  it('stops when hitting a wall', () => {
+    const wall = makeAabb(0, -9, 12, 1, 10);
+    const car = createCarState(0, 0, 0);
+    let collided = false;
+    for (let i = 0; i < 120; i++) {
+      collided = stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', [wall]) || collided;
+    }
+    expect(collided).toBe(true);
+    expect(car.z).toBeGreaterThan(-9);
+    expect(Math.abs(car.speed)).toBeLessThan(3);
+  });
+
+  it('does not move without throttle', () => {
+    const car = createCarState(5, 5, 1);
+    for (let i = 0; i < 30; i++) stepVehicle(car, { throttle: 0, steer: 1, handbrake: false, dt: DT }, 'sedan', []);
+    expect(car.x).toBe(5);
+    expect(car.z).toBe(5);
+  });
+});
+
+describe('combat', () => {
+  it('hits the closest player in front of the shot', () => {
+    const result = castShot(
+      { x: 0, y: 1.5, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      100,
+      [
+        { id: 1, x: 0, y: 0, z: -5, alive: true },
+        { id: 2, x: 0, y: 0, z: -9, alive: true },
+      ],
+      [],
+    );
+    expect(result.kind).toBe('player');
+    expect(result.targetId).toBe(1);
+    expect(result.t).toBeCloseTo(5 - 0.45, 1);
+  });
+
+  it('is blocked by a wall', () => {
+    const wall = makeAabb(0, -3, 6, 1, 8);
+    const result = castShot(
+      { x: 0, y: 1.5, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      100,
+      [{ id: 1, x: 0, y: 0, z: -6, alive: true }],
+      [wall],
+    );
+    expect(result.kind).toBe('world');
+    expect(result.targetId).toBe(-1);
+  });
+
+  it('ignores dead targets and the shooter', () => {
+    const result = castShot(
+      { x: 0, y: 1.5, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      100,
+      [
+        { id: 1, x: 0, y: 0, z: -5, alive: false },
+        { id: 2, x: 0, y: 0, z: -6, alive: true },
+      ],
+      [],
+      2,
+    );
+    expect(result.kind).toBe('none');
+  });
+
+  it('respects weapon range', () => {
+    const result = castShot(
+      { x: 0, y: 1.5, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      10,
+      [{ id: 1, x: 0, y: 0, z: -30, alive: true }],
+      [],
+    );
+    expect(result.kind).toBe('none');
+  });
+
+  it('spreads shots deterministically for a fixed rng', () => {
+    const base = { x: 0, y: 0, z: -1 };
+    const spread = applySpread(base, 0.05, () => 0.5);
+    expect(spread.x).toBeCloseTo(base.x, 5);
+    expect(spread.z).toBeCloseTo(base.z, 5);
+  });
+});
+
+describe('weapon loadout', () => {
+  it('consumes ammo and enforces the fire interval', () => {
+    const loadout = createLoadout();
+    expect(consumeShot(loadout, 0)).toBe(true);
+    expect(loadout.ammo.pistol.mag).toBe(WEAPONS.pistol.magSize - 1);
+    expect(consumeShot(loadout, 0.05)).toBe(false);
+    expect(consumeShot(loadout, WEAPONS.pistol.fireInterval + 0.01)).toBe(true);
+  });
+
+  it('reloads from reserve', () => {
+    const loadout = createLoadout();
+    consumeShot(loadout, 0);
+    expect(startReload(loadout, 0.5)).toBe(true);
+    expect(reloadRemaining(loadout, 0.6)).toBeGreaterThan(0);
+    expect(consumeShot(loadout, 0.7)).toBe(false);
+    expect(tickWeapon(loadout, 0.5 + WEAPONS.pistol.reloadTime + 0.01)).toBe(true);
+    expect(loadout.ammo.pistol.mag).toBe(WEAPONS.pistol.magSize);
+    expect(loadout.ammo.pistol.reserve).toBe(47);
+  });
+
+  it('never fires while the magazine is empty', () => {
+    const loadout = createLoadout();
+    loadout.ammo.pistol.mag = 0;
+    expect(consumeShot(loadout, 1)).toBe(false);
+  });
+});
+
+describe('spatial hash', () => {
+  it('returns only nearby entities', () => {
+    const hash = new SpatialHash<{ id: number; x: number; z: number }>(50);
+    hash.insert({ id: 1, x: 0, z: 0 }, 0, 0);
+    hash.insert({ id: 2, x: 10, z: 10 }, 10, 10);
+    hash.insert({ id: 3, x: 500, z: 500 }, 500, 500);
+    const found = hash.query(0, 0, 30).map((item) => item.id);
+    expect(found).toContain(1);
+    expect(found).toContain(2);
+    expect(found).not.toContain(3);
+  });
+});
