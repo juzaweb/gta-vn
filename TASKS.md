@@ -7,3 +7,7 @@
 - [ ] Sự kiện Thế giới mở (Freemode Events: Xe bọc thép, Đua checkpoint, Chiếm vùng) — docs/plans/2026-11-28-freemode-events-plan.md
 - [ ] Chu kỳ Ngày/Đêm, Thời tiết & Đèn thành phố (24h cycle, mưa, sương mù, đèn pha) — docs/plans/2026-11-28-day-night-weather-plan.md
 - [ ] Độ xe & Nitro (LS Customs, nâng cấp động cơ, bình Nitro, đèn gầm Neon) — docs/plans/2026-11-28-vehicle-tuning-nitro-plan.md
+- [ ] Bắn súng từ xe (Drive-By), Ghế phụ & Đài Radio trên xe — docs/plans/2026-11-28-driveby-passenger-radio-plan.md
+- [ ] Mở rộng Kho vũ khí & Lựu đạn (Shotgun, Carbine, Lựu đạn & Cận chiến) — docs/plans/2026-11-28-expanded-arsenal-grenades-plan.md
+- [ ] Băng đảng (Gang/Crew) & Nhà an toàn (Safehouse) — docs/plans/2026-11-28-gangs-safehouse-plan.md
+- [ ] Trực thăng & Nhảy dù (Helicopter & Parachute) — docs/plans/2026-11-28-helicopter-parachute-plan.md
