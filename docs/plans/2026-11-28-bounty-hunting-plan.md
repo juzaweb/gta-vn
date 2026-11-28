@@ -87,19 +87,19 @@ Mang cơ chế **Bounty** đặc trưng của GTA Online vào thành phố: bấ
 4. **Không có NPC săn lùng riêng**: người săn là người chơi thật; AI cảnh sát/civilians giữ nguyên vai trò hiện tại. Điều này giữ chi phí CPU và protocol thấp, đồng thời tránh trùng với plan `wanted-police`.
 
 ## Thứ tự thực hiện
-- [ ] **P1 — Shared Config, POI & Protocol**:
+- [x] **P1 — Shared Config, POI & Protocol**:
   - `shared/config.ts`: thêm `BOUNTY` (giá trị như trên).
   - `shared/city.ts`: thêm `'bounty'` vào `PoiKind` và 1 POI vào `generatePois`; đảm bảo id/name/radius hợp lệ, `findNearestPoi` trả đúng kind mới.
   - `shared/protocol.ts`: thêm `BountySnapshot`, `bounties?: BountySnapshot[]` vào `SnapshotMessage`, validator `isValidBountySnapshot`.
-- [ ] **P2 — Server Bounty Manager & Room Integration**:
+- [x] **P2 — Server Bounty Manager & Room Integration**:
   - Tạo `server/bounties.ts`: `tryPlace`, `onPlayerKilled`, `removePlayer`, `tick`, `snapshot`, hoàn tiền online/offline.
   - `server/room.ts`: khởi tạo `BountyManager`; parse `/santlung` trong `handleChat` (không broadcast lệnh); route `handleInteract` tại POI `bounty` để hiển thị hướng dẫn/danh sách; gọi `bounties.tick`, `bounties.removePlayer`; hook `killPlayer` trả cờ `claimed` để `damage` bỏ qua `addWanted`; gắn `bounties` vào `snapshotFor`.
-- [ ] **P3 — Client Minimap, HUD, POI & Audio**:
+- [x] **P3 — Client Minimap, HUD, POI & Audio**:
   - `src/render/minimap.ts`: vẽ marker `$` cho từng bounty (màu đỏ cam, nhấp nháy, ép vào mép như marker sự kiện), nổi bật marker nếu `targetId === self.id`.
   - `src/render/city.ts` & `src/render/effects.ts`: biển bảng POI `bounty` (màu đỏ cam) và cột sáng nhỏ khi có hợp đồng nhắm vào người chơi.
   - `src/ui/hud.ts` & `src/styles.css`: panel `[Săn lùng] Mục tiêu: <tên> · $<amount> · <mm:ss>` cho người có hợp đồng, banner cảnh báo đỏ cho mục tiêu; prompt `[E] Xem bảng săn lùng` tại POI.
   - `src/game/audio.ts`: tiếng "ting" khi đặt hợp đồng/nhận thưởng và cảnh báo ngắn cho mục tiêu.
-- [ ] **P4 — Testing & Verification**: chạy các test dưới đây, sau đó `pnpm typecheck`, `pnpm test`, `pnpm build` và (nếu có Chrome) `scripts/smoke.mjs`.
+- [x] **P4 — Testing & Verification**: chạy các test dưới đây, sau đó `pnpm typecheck`, `pnpm test`, `pnpm build` và (nếu có Chrome) `scripts/smoke.mjs`.
 
 ## Test
 - `tests/city.test.ts`: có POI `bounty`, id duy nhất, không nằm trong collider.
@@ -135,9 +135,9 @@ So sánh: cướp tiệm `$200–$300`/90 s, giao hàng `$250–$350`/60 s, bank
 | Nhiều hợp đồng cùng lúc làm tăng kích thước snapshot | Giới hạn `maxGlobal = 16`, field `bounties` chỉ gửi khi có hợp đồng active |
 
 ## Definition of Done
-- [ ] Đặt được hợp đồng tại POI bằng lệnh chat, tiền ký quỹ được trừ đúng và broadcast thông báo.
-- [ ] Mọi client thấy marker `$` đi theo mục tiêu; mục tiêu thấy cảnh báo riêng.
-- [ ] Hạ gục mục tiêu trả đúng tiền cho người săn, không cộng sao, không trả lại cho placer.
-- [ ] Hết hạn / mục tiêu rời → hoàn tiền đúng người (kể cả offline).
-- [ ] Không nhận thưởng từ kill của cảnh sát/xe vô chủ; không thể treo thưởng cho chính mình hoặc người offline.
-- [ ] Toàn bộ test cũ + mới pass; `typecheck`, `build`, smoke test thành công.
+- [x] Đặt được hợp đồng tại POI bằng lệnh chat, tiền ký quỹ được trừ đúng và broadcast thông báo.
+- [x] Mọi client thấy marker `$` đi theo mục tiêu; mục tiêu thấy cảnh báo riêng.
+- [x] Hạ gục mục tiêu trả đúng tiền cho người săn, không cộng sao, không trả lại cho placer.
+- [x] Hết hạn / mục tiêu rời → hoàn tiền đúng người (kể cả offline).
+- [x] Không nhận thưởng từ kill của cảnh sát/xe vô chủ; không thể treo thưởng cho chính mình hoặc người offline.
+- [x] Toàn bộ test cũ + mới pass; `typecheck`, `build`, smoke test thành công.

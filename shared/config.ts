@@ -634,6 +634,20 @@ export const HEIST_CHAT_COMMAND = {
   cancel: '/huyheist',
 } as const;
 
+export const BOUNTY = {
+  minAmount: 250,
+  maxAmount: 5000,
+  durationSec: 600,
+  maxPerPlacer: 1,
+  maxPerTarget: 1,
+  maxGlobal: 16,
+  placerCooldownSec: 60,
+  poiRadius: 4,
+} as const;
+
+/** Chat command that places a bounty, e.g. `/santlung Biker 800`. */
+export const BOUNTY_CHAT_COMMAND = '/santlung';
+
 export type WeatherKind = 'clear' | 'rain' | 'fog';
 
 export const WEATHER_KINDS: readonly WeatherKind[] = ['clear', 'rain', 'fog'];

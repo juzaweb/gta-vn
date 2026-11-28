@@ -1589,6 +1589,99 @@ describe('game server integration', () => {
   });
 });
 
+describe('bounty hunting over the wire', () => {
+  let server: GameServer | null = null;
+  let clients: TestClient[] = [];
+
+  afterEach(async () => {
+    for (const client of clients) client.close();
+    clients = [];
+    if (server) await server.close();
+    server = null;
+  });
+
+  it('escrows a contract, tracks the target, and pays the hunter without echoing the command', async () => {
+    server = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dbFile: ':memory:',
+      staticDir: 'dist',
+      tickMs: 20,
+      logger: () => undefined,
+    });
+    const room = server.room;
+
+    const placer = await TestClient.connect(server.port);
+    const target = await TestClient.connect(server.port);
+    const hunter = await TestClient.connect(server.port);
+    clients.push(placer, target, hunter);
+
+    placer.join(TOKEN_A, 'Placer');
+    target.join(TOKEN_B, 'Biker');
+    hunter.join(TOKEN_C, 'Hunter');
+    const welcomePlacer = await placer.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
+    const welcomeTarget = await target.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
+    const welcomeHunter = await hunter.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
+
+    const board = room.city.pois.find((poi) => poi.kind === 'bounty')!;
+    const spawn = room.city.spawns[0];
+    const placerPlayer = room.players.get(welcomePlacer.id)!;
+    const targetPlayer = room.players.get(welcomeTarget.id)!;
+    const hunterPlayer = room.players.get(welcomeHunter.id)!;
+    placerPlayer.move.x = board.x;
+    placerPlayer.move.z = board.z;
+    placerPlayer.money = 3000;
+    // Park the target and hunter on a clear spawn so no building blocks the shot.
+    targetPlayer.move.x = spawn.x;
+    targetPlayer.move.z = spawn.z;
+    hunterPlayer.move.x = spawn.x;
+    hunterPlayer.move.z = spawn.z + 5;
+
+    placer.send({ t: 'chat', text: '/santlung Biker 800' });
+
+    const broadcast = await hunter.waitFor(
+      (m): m is SnapshotMessage =>
+        m.t === 'snap' && m.ev.some((e) => e.k === 'event_msg' && e.text.includes('$800')),
+    );
+    expect(broadcast.ev.some((e) => e.k === 'event_msg' && e.text.includes('Placer'))).toBe(true);
+    // The command text itself never reaches the normal chat channel.
+    expect(hunter.messages.some((m) => m.t === 'chat')).toBe(false);
+    expect(placerPlayer.money).toBe(3000 - 800);
+
+    // Every client, not just the placer, sees the marker tracked to the target.
+    targetPlayer.move.x = spawn.x + 12;
+    const tracked = await hunter.waitFor((m): m is SnapshotMessage => {
+      if (m.t !== 'snap' || !m.bounties) return false;
+      const row = m.bounties.find((entry) => entry.targetId === welcomeTarget.id);
+      return !!row && Math.abs(row.x - (spawn.x + 12)) < 1;
+    });
+    expect(tracked.bounties?.find((row) => row.targetId === welcomeTarget.id)?.amount).toBe(800);
+    // Walk back to the clear spawn so the shot is not blocked by a building.
+    targetPlayer.move.x = spawn.x;
+    targetPlayer.move.z = spawn.z;
+    hunterPlayer.move.x = spawn.x;
+    hunterPlayer.move.z = spawn.z + 5;
+
+    const moneyBefore = hunterPlayer.money;
+    targetPlayer.hp = 1;
+    for (let i = 0; i < 4; i++) {
+      hunter.send({ t: 'shoot', seq: i + 1, yaw: 0, pitch: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    const killed = await hunter.waitFor(
+      (m): m is SnapshotMessage =>
+        m.t === 'snap' && m.ev.some((e) => e.k === 'kill' && e.target === welcomeTarget.id),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(targetPlayer.dead).toBe(true);
+    expect(room.bounties.hasBounty(welcomeTarget.id)).toBe(false);
+    expect(hunterPlayer.money).toBe(moneyBefore + PLAYER.killReward + 800);
+    // Only the "shooting at a player" star remains; the bounty kill adds none.
+    expect(hunterPlayer.wanted).toBe(1);
+  });
+});
+
 describe('profile persistence', () => {
   it('stores money and position across store instances', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-'));

@@ -142,6 +142,8 @@ export class Effects {
   private eventRing: THREE.Mesh | null = null;
   private heistBeacon: THREE.Mesh | null = null;
   private heistRing: THREE.Mesh | null = null;
+  private bountyBeacon: THREE.Mesh | null = null;
+  private bountyRing: THREE.Mesh | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
@@ -310,6 +312,45 @@ export class Effects {
       this.heistRing.visible = true;
       this.heistRing.position.set(target.x, 0.1, target.z);
       (this.heistRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    }
+  }
+
+  /** Small pulsing light column over a player with money on their head. */
+  setBountyBeacon(target: { x: number; z: number } | null): void {
+    if (!target) {
+      if (this.bountyBeacon) this.bountyBeacon.visible = false;
+      if (this.bountyRing) this.bountyRing.visible = false;
+      return;
+    }
+    if (!this.bountyBeacon) {
+      const geo = new THREE.CylinderGeometry(0.32, 0.55, 16, 10, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff4d3d,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.bountyBeacon = new THREE.Mesh(geo, mat);
+      this.scene.add(this.bountyBeacon);
+
+      const ringGeo = new THREE.RingGeometry(1.5, 1.9, 26);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xff4d3d,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.bountyRing = new THREE.Mesh(ringGeo, ringMat);
+      this.scene.add(this.bountyRing);
+    }
+    this.bountyBeacon.visible = true;
+    this.bountyBeacon.position.set(target.x, 8, target.z);
+    if (this.bountyRing) {
+      this.bountyRing.visible = true;
+      this.bountyRing.position.set(target.x, 0.12, target.z);
     }
   }
 
@@ -490,6 +531,18 @@ export class Effects {
       this.heistRing.geometry.dispose();
       (this.heistRing.material as THREE.Material).dispose();
       this.heistRing = null;
+    }
+    if (this.bountyBeacon) {
+      this.scene.remove(this.bountyBeacon);
+      this.bountyBeacon.geometry.dispose();
+      (this.bountyBeacon.material as THREE.Material).dispose();
+      this.bountyBeacon = null;
+    }
+    if (this.bountyRing) {
+      this.scene.remove(this.bountyRing);
+      this.bountyRing.geometry.dispose();
+      (this.bountyRing.material as THREE.Material).dispose();
+      this.bountyRing = null;
     }
   }
 }

@@ -1,5 +1,5 @@
 import type { PoiPoint } from '../../shared/city';
-import type { FreemodeEventState, HeistSnapshot } from '../../shared/protocol';
+import type { BountySnapshot, FreemodeEventState, HeistSnapshot } from '../../shared/protocol';
 
 export interface MinimapPlayer {
   x: number;
@@ -67,6 +67,7 @@ export class MinimapRenderer {
     freemodeEvent: FreemodeEventState | null = null,
     safehouses: readonly MinimapSafehouse[] = [],
     heist: HeistSnapshot | null = null,
+    bounties: readonly BountySnapshot[] = [],
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -118,7 +119,9 @@ export class MinimapRenderer {
                       ? '#c084fc'
                       : poi.kind === 'helipad'
                         ? '#f0b429'
-                        : '#ff7b00';
+                        : poi.kind === 'bounty'
+                          ? '#ff4d3d'
+                          : '#ff7b00';
       if (poi.kind === 'safehouse') continue;
       const label =
         poi.kind === 'ammu'
@@ -135,7 +138,9 @@ export class MinimapRenderer {
                     ? 'F'
                     : poi.kind === 'helipad'
                       ? 'H'
-                      : 'D';
+                      : poi.kind === 'bounty'
+                        ? '$'
+                        : 'D';
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);
@@ -338,6 +343,33 @@ export class MinimapRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(heist.stage === 'escape' ? 'F' : 'V', hx, hy + 0.5);
+    }
+
+    const blink = Math.floor(performance.now() / 400) % 2 === 0;
+    for (const bounty of bounties) {
+      const dx = bounty.x - self.x;
+      const dz = bounty.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      const outside = dist > VIEW_RADIUS;
+      // Bounties blink so the marker reads as a hunt, unless it is your own contract.
+      if (!outside && !bounty.mine && !blink) continue;
+      const clamped = Math.min(dist, VIEW_RADIUS - 8);
+      const ratio = dist > 0.001 ? clamped / dist : 0;
+      const mx = half + dx * ratio * scale;
+      const my = half + dz * ratio * scale;
+      ctx.fillStyle = bounty.mine ? '#ffd166' : '#ff4d3d';
+      ctx.beginPath();
+      ctx.arc(mx, my, outside ? 4.6 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0c1016';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      if (outside) continue;
+      ctx.fillStyle = '#0c1016';
+      ctx.font = 'bold 6.4px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('$', mx, my + 0.2);
     }
 
     ctx.save();

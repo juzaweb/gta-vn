@@ -1,4 +1,6 @@
 import {
+  BOUNTY,
+  BOUNTY_CHAT_COMMAND,
   CHAT_MIN_INTERVAL_MS,
   DRIVEBY_WEAPONS,
   GANG,
@@ -87,6 +89,8 @@ import { createCarState, createVehicleTuning, stepVehicle, tickNitro } from '../
 import type { CarState, VehicleTuningState } from '../shared/sim/vehicle';
 import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../shared/worldTime';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
+import { BountyManager } from './bounties';
+import type { BountyError } from './bounties';
 import { FreemodeEventManager } from './events';
 import { HeistManager } from './heists';
 import { MissionManager } from './missions';
@@ -186,6 +190,7 @@ export class GameRoom {
   readonly missions = new MissionManager();
   readonly freemodeEvents = new FreemodeEventManager();
   readonly heists = new HeistManager();
+  readonly bounties = new BountyManager();
   readonly grenades = new Map<number, GrenadeState>();
   events: GameEvent[] = [];
   tickCount = 0;
@@ -359,6 +364,7 @@ export class GameRoom {
     if (!player) return;
     this.missions.removePlayer(id);
     this.heists.removePlayer(id, this.now(), this);
+    this.bounties.removePlayer(id, this);
     this.releaseVehicle(player);
     this.profiles.save(this.profileOf(player));
     const gangId = player.gangId;
@@ -1480,6 +1486,13 @@ export class GameRoom {
     this.profiles.save(this.profileOf(player));
   }
 
+  /** Credits a refund to an offline player's stored profile. */
+  creditOfflineProfile(token: string, name: string, amount: number): void {
+    if (amount <= 0) return;
+    const profile = this.profiles.load(token, name);
+    this.profiles.save({ ...profile, money: profile.money + Math.round(amount) });
+  }
+
   private applyArmorAndHealth(victim: ServerPlayer, amount: number): void {
     if (amount <= 0) return;
     let remaining = amount;
@@ -1500,10 +1513,11 @@ export class GameRoom {
     this.events.push({ k: 'hit', id: killer.id, target: victim.id, dmg: Math.round(amount) });
     if (victim.hp > 0) return;
 
-    this.killPlayer(killer.id, victim, weapon);
+    const claimed = this.killPlayer(killer.id, victim, weapon);
     killer.kills += 1;
     killer.money += PLAYER.killReward;
-    this.addWanted(killer, 1, true);
+    // A bounty kill is a paid contract, not a crime worth an extra star.
+    if (!claimed) this.addWanted(killer, 1, true);
   }
 
   damageFromCop(copId: number, victim: ServerPlayer, amount: number, weapon: number): void {
@@ -1515,7 +1529,9 @@ export class GameRoom {
     this.killPlayer(copId, victim, weapon);
   }
 
-  private killPlayer(killerId: number, victim: ServerPlayer, weapon: number): void {
+  private killPlayer(killerId: number, victim: ServerPlayer, weapon: number): boolean {
+    // Guards against a double kill (bullet + explosion in the same tick) paying twice.
+    if (victim.dead) return false;
     victim.dead = true;
     victim.armor = 0;
     victim.respawnAt = this.now() + PLAYER.respawnDelay;
@@ -1523,6 +1539,7 @@ export class GameRoom {
     victim.loadout.reloadEnd = 0;
     this.missions.onPlayerKilled(victim.id, killerId, this);
     this.heists.onPlayerKilled(victim.id, killerId, this.now(), this);
+    const bountyClaimed = this.bounties.onPlayerKilled(killerId, victim, this);
     if (victim.wanted > 0) {
       victim.money = Math.max(0, victim.money - POLICE.hospitalFee);
       victim.wanted = 0;
@@ -1531,6 +1548,7 @@ export class GameRoom {
     }
     this.releaseVehicle(victim);
     this.events.push({ k: 'kill', id: killerId, target: victim.id, weapon });
+    return bountyClaimed;
   }
 
   handleVehicle(player: ServerPlayer, action: 'enter' | 'exit'): void {
@@ -1656,6 +1674,10 @@ export class GameRoom {
       this.gangChat(player, clean);
       return;
     }
+    if (clean === BOUNTY_CHAT_COMMAND || clean.startsWith(`${BOUNTY_CHAT_COMMAND} `)) {
+      this.placeBounty(player, clean, now);
+      return;
+    }
     const message: ChatMessage = {
       t: 'chat',
       id: player.id,
@@ -1666,6 +1688,46 @@ export class GameRoom {
     for (const recipient of this.players.values()) {
       this.send(recipient, message);
     }
+  }
+
+  /** `/santlung <name> <amount>` — never echoed to the normal chat channel. */
+  private placeBounty(player: ServerPlayer, text: string, now: number): void {
+    const tokens = text.split(/\s+/).filter((token) => token.length > 0);
+    if (tokens.length < 3) {
+      this.notify(
+        player.id,
+        `Cú pháp: /santlung <tên> <tiền> ($${BOUNTY.minAmount}–$${BOUNTY.maxAmount}).`,
+        'warn',
+      );
+      return;
+    }
+    // The amount is always the last token so names with spaces keep working.
+    const rawAmount = tokens[tokens.length - 1];
+    const targetName = tokens.slice(1, -1).join(' ');
+    const amount = Number(rawAmount);
+    if (!Number.isInteger(amount)) {
+      this.notify(player.id, `Số tiền phải là số nguyên ($${BOUNTY.minAmount}–$${BOUNTY.maxAmount}).`, 'bad');
+      return;
+    }
+
+    const result = this.bounties.tryPlace(player, targetName, amount, now, this);
+    if (result.ok) return;
+
+    const messages: Record<BountyError, string> = {
+      'not-near-board': 'Bạn phải đứng tại Bảng Tin Săn Lùng để treo thưởng.',
+      dead: 'Bạn đang gục, không thể treo thưởng.',
+      'in-vehicle': 'Hãy xuống xe trước khi treo thưởng.',
+      'bad-amount': `Số tiền phải trong khoảng $${BOUNTY.minAmount}–$${BOUNTY.maxAmount}.`,
+      'unknown-target': 'Không tìm thấy người chơi đang online với tên đó.',
+      'ambiguous-target': 'Có nhiều người khớp tên — hãy gõ tên đầy đủ hơn.',
+      'self-target': 'Bạn không thể treo thưởng cho chính mình.',
+      'not-enough-money': 'Bạn không đủ tiền để treo thưởng.',
+      'already-placed': `Bạn đã có 1 hợp đồng đang treo (tối đa ${BOUNTY.maxPerPlacer}).`,
+      cooldown: `Vui lòng chờ hết ${BOUNTY.placerCooldownSec}s giữa hai hợp đồng.`,
+      'target-hunted': 'Người này đã có người treo thưởng rồi.',
+      'too-many': 'Thành phố đã có quá nhiều hợp đồng, thử lại sau.',
+    };
+    this.notify(player.id, `[Săn lùng] ${messages[result.error]}`, 'bad');
   }
 
   handleReload(player: ServerPlayer): void {
@@ -1704,6 +1766,7 @@ export class GameRoom {
     }
 
     if (this.heists.handleInteract(player, now, this)) return;
+    if (this.bounties.handleInteract(player, now, this)) return;
 
     const poi = this.nearestPoi(player.move.x, player.move.z, undefined, 0.5);
     if (!poi) return;
@@ -1987,6 +2050,7 @@ export class GameRoom {
     this.missions.tick(dt, now, this);
     this.freemodeEvents.tick(dt, now, this);
     this.heists.tick(dt, now, this);
+    this.bounties.tick(now, this);
     this.tickGrenades(dt);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
@@ -2515,6 +2579,8 @@ export class GameRoom {
     if (grenades.length > 0) snap.g = grenades;
     if (event) snap.event = event;
     if (gangMates.length > 0) snap.gm = gangMates;
+    const bounties = this.bounties.snapshot(now, this, player.token);
+    if (bounties.length > 0) snap.bounties = bounties;
     return snap;
   }
 

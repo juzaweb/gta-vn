@@ -28,6 +28,7 @@ import {
   weatherLabel,
 } from '../../shared/worldTime';
 import type {
+  BountySnapshot,
   ChatMessage,
   ErrorMessage,
   FreemodeEventState,
@@ -118,6 +119,7 @@ export class Game {
 
   private selfSnapshot: SelfSnapshot | null = null;
   private freemodeEvent: FreemodeEventState | null = null;
+  private bounties: BountySnapshot[] = [];
   private lastEventCheckpoint = -1;
   private lastEventPhase: string | null = null;
   private selfId = 0;
@@ -231,6 +233,7 @@ export class Game {
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
     this.gangMates.clear();
+    this.bounties = [];
     this.gangState = null;
     this.safehouseStates = [];
     this.selfSnapshot = null;
@@ -302,6 +305,7 @@ export class Game {
       this.lastEventCheckpoint = -1;
     }
     this.predictor.applyServer(snapshot.self, view.vehicles, this.colliders);
+    this.bounties = snapshot.bounties ?? [];
     this.gangMates.clear();
     if (snapshot.gm) {
       for (const row of snapshot.gm) {
@@ -563,6 +567,9 @@ export class Game {
     } else {
       this.effects.setEventBeacon(null);
     }
+
+    const hunted = this.bounties.find((entry) => entry.targetId === this.selfId);
+    this.effects.setBountyBeacon(hunted ? { x: hunted.x, z: hunted.z } : null);
 
     this.effects.update(dt, { x: this.visual.x, z: this.visual.z });
     this.syncRemotes(dt, nowMs);
@@ -1164,6 +1171,7 @@ export class Game {
       this.freemodeEvent,
       safehouses,
       self.heist ?? null,
+      this.bounties,
     );
   }
 
@@ -1249,6 +1257,8 @@ export class Game {
         else interactPrompt = `[E] Mua ${nearPoi.name} ($${state.price})`;
       } else if (nearPoi.kind === 'helipad' && self.inVehicle === 0) {
         interactPrompt = `[F] Lên trực thăng · ${nearPoi.name}`;
+      } else if (nearPoi.kind === 'bounty' && self.inVehicle === 0) {
+        interactPrompt = '[E] Xem bảng săn lùng · /santlung <tên> <tiền>';
       }
     }
 
@@ -1285,6 +1295,8 @@ export class Game {
       eventDist: this.freemodeEvent
         ? Math.hypot(this.freemodeEvent.x - this.visual.x, this.freemodeEvent.z - this.visual.z)
         : undefined,
+      bounties: this.bounties,
+      huntedBy: this.bounties.find((entry) => entry.targetId === this.selfId) ?? null,
       interactPrompt,
       altitude: self?.altitude ?? 0,
       parachuting: self?.parachuting ?? false,
@@ -1448,6 +1460,12 @@ export class Game {
               this.audio.spray();
             } else if (event.text.includes('báo động')) {
               this.audio.alarm();
+            } else if (event.text.includes('bị treo thưởng')) {
+              this.audio.bountyAlert();
+            } else if (event.text.includes('tiền thưởng')) {
+              this.audio.bountyClaimed();
+            } else if (event.text.includes('Đã treo $')) {
+              this.audio.bountyPlaced();
             } else if (event.text.includes('túi tiền') || event.text.includes('túi rơi')) {
               this.audio.heistPickup();
             } else if (event.text.includes('điểm hẹn')) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NEON_COLORS } from '../shared/config';
 import {
+  isValidBountySnapshot,
   isValidHeistSnapshot,
   parseClientMessage,
   sanitizeChat,
@@ -273,6 +274,34 @@ describe('heist snapshot validation', () => {
     expect(isValidHeistSnapshot({ ...valid, bagValue: -5 })).toBe(false);
     expect(isValidHeistSnapshot({ ...valid, participants: 0 })).toBe(false);
     expect(isValidHeistSnapshot({ ...valid, drop: { x: 1 } })).toBe(false);
+  });
+});
+
+describe('bounty snapshot validation', () => {
+  const valid = {
+    targetId: 7,
+    targetName: 'Biker',
+    x: 12.5,
+    z: -30,
+    amount: 800,
+    timeLeft: 542.4,
+  };
+
+  it('accepts a well-formed snapshot', () => {
+    expect(isValidBountySnapshot(valid)).toBe(true);
+    expect(isValidBountySnapshot({ ...valid, mine: true })).toBe(true);
+  });
+
+  it('rejects malformed bounty snapshots', () => {
+    expect(isValidBountySnapshot(null)).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, targetId: 0 })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, targetId: 1.5 })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, targetName: '' })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, amount: -250 })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, amount: 100.5 })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, timeLeft: -1 })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, x: 'far' })).toBe(false);
+    expect(isValidBountySnapshot({ ...valid, mine: 'yes' })).toBe(false);
   });
 });
 

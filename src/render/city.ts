@@ -385,6 +385,7 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   safehouse: 0x4bd488,
   bank: 0xf5c518,
   fence: 0xc084fc,
+  bounty: 0xff4d3d,
   helipad: 0xf0b429,
 };
 
@@ -442,6 +443,8 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
         group.add(leftPost, rightPost, topBar);
       } else if (poi.kind === 'bank') {
         addBankFacade(poi, color, group);
+      } else if (poi.kind === 'bounty') {
+        addBountyBoard(poi, color, group);
       } else {
         const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
         const signMat = new THREE.MeshStandardMaterial({
@@ -459,6 +462,36 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
 
     scene.add(group);
   }
+}
+
+/** Bounty notice board: a lit frame with a red-orange wanted poster panel. */
+function addBountyBoard(poi: PoiPoint, color: number, group: THREE.Group): void {
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.85 });
+  const panelMat = new THREE.MeshStandardMaterial({
+    color: 0x2b1512,
+    emissive: color,
+    emissiveIntensity: 0.55,
+    roughness: 0.6,
+  });
+  const signMat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.9,
+  });
+
+  const offset = poi.radius * 0.8;
+  const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.4, 0.28), postMat);
+  leftPost.position.set(offset - 1.5, 1.7, 0);
+  const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.4, 0.28), postMat);
+  rightPost.position.set(offset + 1.5, 1.7, 0);
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 0.18), panelMat);
+  panel.position.set(offset, 2.45, 0);
+  panel.castShadow = true;
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.34, 0.34), signMat);
+  topBar.position.set(offset, 3.6, 0);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 0.08), signMat);
+  board.position.set(offset, 2.45, 0.14);
+  group.add(leftPost, rightPost, panel, topBar, board);
 }
 
 /** A compact bank branch with a lit sign and a vault door behind the counter. */

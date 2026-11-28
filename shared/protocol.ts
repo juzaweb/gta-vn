@@ -189,6 +189,18 @@ export interface HeistSnapshot {
   drop?: { x: number; z: number };
 }
 
+/** One active player bounty, sent to every client so the marker tracks the target. */
+export interface BountySnapshot {
+  targetId: number;
+  targetName: string;
+  x: number;
+  z: number;
+  amount: number;
+  timeLeft: number;
+  /** True on the snapshot of the player who funded this contract. */
+  mine?: boolean;
+}
+
 export type FreemodeEventKind = 'armored_truck' | 'race' | 'turf';
 export type FreemodeEventPhase = 'announce' | 'active';
 
@@ -321,6 +333,8 @@ export interface SnapshotMessage {
   event?: FreemodeEventState;
   /** Gang mate positions, `[id, x, z, deadFlag]`, sent regardless of interest radius. */
   gm?: GangMateRow[];
+  /** Active player bounties; omitted when nobody is hunted. */
+  bounties?: BountySnapshot[];
   ev: GameEvent[];
   /** World clock (0..1) so every client renders the same sky. */
   wt?: number;
@@ -644,5 +658,17 @@ export function isValidHeistSnapshot(value: unknown): value is HeistSnapshot {
     const drop = obj(s.drop);
     if (!drop || !isNum(drop.x) || !isNum(drop.z)) return false;
   }
+  return true;
+}
+
+export function isValidBountySnapshot(value: unknown): value is BountySnapshot {
+  const s = obj(value);
+  if (!s) return false;
+  if (!isInt(s.targetId) || s.targetId < 1) return false;
+  if (typeof s.targetName !== 'string' || s.targetName.length < 1) return false;
+  if (!isNum(s.x) || !isNum(s.z)) return false;
+  if (!isInt(s.amount) || s.amount < 1) return false;
+  if (!isNum(s.timeLeft) || s.timeLeft < 0) return false;
+  if (s.mine !== undefined && !isBool(s.mine)) return false;
   return true;
 }

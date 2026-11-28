@@ -1,5 +1,6 @@
 import { HEISTS } from '../../shared/config';
 import type {
+  BountySnapshot,
   FreemodeEventState,
   GangBadge,
   HeistSnapshot,
@@ -38,6 +39,10 @@ export interface HudState {
   heistDist?: number;
   event?: FreemodeEventState | null;
   eventDist?: number;
+  /** Bounties active in the city; `mine` marks the contract placed by this player. */
+  bounties?: BountySnapshot[];
+  /** Bounty placed on the local player, if any. */
+  huntedBy?: BountySnapshot | null;
   interactPrompt?: string | null;
   /** Metres above the road of the flown airframe or the jumper. */
   altitude?: number;
@@ -60,6 +65,13 @@ export interface ScoreRow {
   self: boolean;
   tag?: string;
   color?: number;
+}
+
+/** `mm:ss` countdown used by the bounty HUD. */
+function formatBountyTime(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds));
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${String(total % 60).padStart(2, '0')}`;
 }
 
 const TEMPLATE = /* html */ `
@@ -102,6 +114,13 @@ const TEMPLATE = /* html */ `
         <span class="hud-event-timer" data-el="event-timer">0s</span>
       </div>
       <div class="hud-event-meta" data-el="event-meta"></div>
+    </div>
+    <div class="hud-bounty" data-el="bounty">
+      <div class="hud-bounty-head">
+        <span class="hud-bounty-title" data-el="bounty-title">SĂN LÙNG</span>
+        <span class="hud-bounty-timer" data-el="bounty-timer">0s</span>
+      </div>
+      <div class="hud-bounty-meta" data-el="bounty-meta"></div>
     </div>
     <div class="hud-toast" data-el="toast"></div>
     <div class="hud-radio" data-el="radio">
@@ -200,6 +219,10 @@ export class Hud {
   private readonly eventTitle: HTMLElement;
   private readonly eventTimer: HTMLElement;
   private readonly eventMeta: HTMLElement;
+  private readonly bountyBox: HTMLElement;
+  private readonly bountyTitle: HTMLElement;
+  private readonly bountyTimer: HTMLElement;
+  private readonly bountyMeta: HTMLElement;
   private readonly interactEl: HTMLElement;
   private readonly altitudeEl: HTMLElement;
   private readonly altitudeValue: HTMLElement;
@@ -274,6 +297,10 @@ export class Hud {
     this.eventTitle = el(hud, 'event-title');
     this.eventTimer = el(hud, 'event-timer');
     this.eventMeta = el(hud, 'event-meta');
+    this.bountyBox = el(hud, 'bounty');
+    this.bountyTitle = el(hud, 'bounty-title');
+    this.bountyTimer = el(hud, 'bounty-timer');
+    this.bountyMeta = el(hud, 'bounty-meta');
     this.interactEl = el(hud, 'interact');
     this.altitudeEl = el(hud, 'altitude');
     this.altitudeValue = el(hud, 'altitude-value');
@@ -484,6 +511,22 @@ export class Hud {
       this.eventMeta.textContent = parts.join('  |  ');
     } else {
       this.eventBox.classList.remove('visible');
+    }
+
+    const hunted = state.huntedBy ?? null;
+    const placed = state.bounties?.find((entry) => entry.mine === true) ?? null;
+    const showBounty = !!hunted || !!placed;
+    this.bountyBox.classList.toggle('visible', showBounty);
+    if (showBounty) {
+      const info = hunted ?? placed!;
+      this.bountyBox.dataset.mode = hunted ? 'hunted' : 'placed';
+      this.bountyTitle.textContent = hunted ? 'BẠN BỊ TREO THƯỞNG' : 'HỢP ĐỒNG SĂN LÙNG';
+      this.bountyTimer.textContent = `${formatBountyTime(info.timeLeft)}`;
+      if (hunted) {
+        this.bountyMeta.textContent = `$${info.amount.toLocaleString('vi-VN')} cho đầu bạn — cẩn thận thợ săn!`;
+      } else {
+        this.bountyMeta.textContent = `$${info.amount.toLocaleString('vi-VN')} cho ${info.targetName}`;
+      }
     }
 
     if (state.interactPrompt && !state.dead) {

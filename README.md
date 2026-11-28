@@ -60,9 +60,9 @@ For public hosting, put the server behind a reverse proxy that upgrades `/ws` (w
 | `G` | Throw a grenade |
 | `R` | Reload |
 | `1` – `6` | Bat / pistol / SMG / shotgun / carbine / grenade |
-| `E` | Interact (shop, LS Customs, missions, safehouse, bank heist) |
+| `E` | Interact (shop, LS Customs, missions, safehouse, bank heist, bounty board) |
 | `B` | Gang panel |
-| `Enter` | Chat, including `/g` for gang chat |
+| `Enter` | Chat, including `/g` for gang chat and `/santlung <tên> <tiền>` to fund a bounty |
 | `Tab` (hold) | Scoreboard |
 | `Esc` | Release the mouse |
 
@@ -86,6 +86,7 @@ server/            authoritative game loop
   missions.ts      robbery and delivery missions
   events.ts        freemode events (armoured truck, race, turf war)
   heists.ts        co-op bank heist state machine
+  bounties.ts      player-funded bounty contracts with escrow and refunds
   persistence.ts   guest profiles, gangs and safehouses in SQLite
 src/               browser client
   net/             socket, prediction/reconciliation, interpolation
@@ -126,6 +127,6 @@ Environment: `CHROME_PATH`, `CDP_PORT`, `APP_URL`, `PLAYER_NAME`, `SHOT`, `MOVE`
 ## Current scope and limits
 
 - One city instance, up to 64 players, one driver plus passenger seats per vehicle.
-- Implemented systems: police wanted levels and AI pursuit, traffic and civilians, vehicle damage and explosions, shops and Pay 'n' Spray, robbery and delivery missions, freemode events (armoured truck, checkpoint race, turf war), a synced day/night cycle with weather, vehicle tuning with nitro at LS Customs, multi-seat drive-by combat and a procedural car radio, an expanded arsenal with projectiles and melee, gangs with `/g` chat and friendly-fire immunity, purchasable safehouses with garage and respawn, helicopters with parachutes, and a co-op bank heist.
+- Implemented systems: police wanted levels and AI pursuit, traffic and civilians, vehicle damage and explosions, shops and Pay 'n' Spray, robbery and delivery missions, freemode events (armoured truck, checkpoint race, turf war), a synced day/night cycle with weather, vehicle tuning with nitro at LS Customs, multi-seat drive-by combat and a procedural car radio, an expanded arsenal with projectiles and melee, gangs with `/g` chat and friendly-fire immunity, purchasable safehouses with garage and respawn, helicopters with parachutes, a co-op bank heist, and player-funded bounty hunting with minimap tracking and escrow refunds.
 - No account passwords: guests get a random `localStorage` token that maps to a persistent profile.
 - Intended for localhost/LAN play; add a reverse proxy with TLS for the open internet.

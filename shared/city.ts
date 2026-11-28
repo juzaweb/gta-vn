@@ -1,4 +1,4 @@
-import { HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
+import { BOUNTY, HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
 import type { VehicleType } from './config';
 import { makeAabb, pointInsideAabb } from './math';
 import type { Aabb } from './math';
@@ -58,6 +58,7 @@ export type PoiKind =
   | 'safehouse'
   | 'bank'
   | 'fence'
+  | 'bounty'
   | 'helipad';
 
 export interface PoiPos {
@@ -640,6 +641,24 @@ export function generatePois(
       z: Math.round(chosen.z * 10) / 10,
       yaw: chosen.yaw,
       radius: spec.radius,
+    });
+  }
+
+  // One bounty board downtown, so hunters and placers meet where the city is busiest.
+  const bountyPool = openPool.length > 0 ? openPool : candidates;
+  const bountyChosen =
+    pickNearestTo(bountyPool, size * 0.06, 24, used, []) ??
+    pickNearestTo(heistFallback, size * 0.06, 24, used, []);
+  if (bountyChosen) {
+    used.push(bountyChosen);
+    pois.push({
+      id: nextId++,
+      kind: 'bounty',
+      name: 'Bảng Tin Săn Lùng',
+      x: Math.round(bountyChosen.x * 10) / 10,
+      z: Math.round(bountyChosen.z * 10) / 10,
+      yaw: bountyChosen.yaw,
+      radius: BOUNTY.poiRadius,
     });
   }
 

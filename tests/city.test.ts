@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity, getCity, isPositionFree } from '../shared/city';
-import { HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
+import { BOUNTY, HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 
 describe('city generator', () => {
@@ -149,8 +149,26 @@ describe('city generator', () => {
     }
   });
 
-  it('paints helipads on open ground clear of buildings', () => {
+  it('places one bounty board clear of colliders', () => {
     for (const seed of [1337, 4242, 99]) {
+      const layout = generateCity(seed);
+      const boards = layout.pois.filter((poi) => poi.kind === 'bounty');
+      expect(boards).toHaveLength(1);
+      const board = boards[0];
+      expect(board.radius).toBe(BOUNTY.poiRadius);
+      expect(isPositionFree(layout, board.x, board.z, 0.5)).toBe(true);
+      expect(Math.abs(board.x)).toBeLessThan(layout.size / 2);
+      expect(Math.abs(board.z)).toBeLessThan(layout.size / 2);
+      // The board must stay reachable: no other POI overlaps its ring.
+      for (const poi of layout.pois) {
+        if (poi.id === board.id) continue;
+        expect(Math.hypot(poi.x - board.x, poi.z - board.z)).toBeGreaterThanOrEqual(24);
+      }
+      expect(new Set(layout.pois.map((poi) => poi.id)).size).toBe(layout.pois.length);
+    }
+  });
+
+  it('paints helipads on open ground clear of buildings', () => {    for (const seed of [1337, 4242, 99]) {
       const layout = generateCity(seed);
       expect(layout.helipads.length).toBeGreaterThanOrEqual(2);
       expect(layout.helipads.length).toBeLessThanOrEqual(3);

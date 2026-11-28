@@ -590,6 +590,24 @@ export class GameAudio {
     this.tone(520, 820, 0.07, 0.12, 'triangle');
   }
 
+  /** Cash-register sting when a contract is funded. */
+  bountyPlaced(): void {
+    this.tone(660, 990, 0.09, 0.13, 'triangle');
+    window.setTimeout(() => this.tone(990, 1320, 0.12, 0.12, 'triangle'), 80);
+  }
+
+  /** Bigger payout jingle when a hunter claims the escrow. */
+  bountyClaimed(): void {
+    this.cash();
+    window.setTimeout(() => this.tone(1046, 1568, 0.16, 0.16, 'triangle'), 140);
+  }
+
+  /** Two descending blips: someone just put money on your head. */
+  bountyAlert(): void {
+    this.tone(520, 400, 0.14, 0.16, 'square');
+    window.setTimeout(() => this.tone(400, 300, 0.2, 0.15, 'square'), 170);
+  }
+
   /**
    * Rotor chop of the nearest airframe. `volume` is `0..1`, `0` silences it;
    * the LFO and the filter open up with a spooled engine.
