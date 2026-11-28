@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { generateCity } from '../shared/city';
-import { PLAYER } from '../shared/config';
+import { PLAYER, POLICE } from '../shared/config';
 import { GameRoom } from '../server/room';
 import type { PlayerConnection } from '../server/room';
 import { ProfileStore } from '../server/persistence';
@@ -174,6 +174,74 @@ describe('game room', () => {
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Stuck');
     const inside = Math.abs(player.move.x - building.x) < building.w / 2 && Math.abs(player.move.z - building.z) < building.d / 2;
     expect(inside).toBe(false);
+    store.close();
+  });
+
+  it('increases wanted stars on shooting/killing, spawns police, and clears on evade or death', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 2000;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Outlaw');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Target');
+    victim.move.x = shooter.move.x;
+    victim.move.z = shooter.move.z - 4;
+    shooter.move.yaw = 0;
+
+    // Shooting a player raises wanted to at least 1
+    room.handleShoot(shooter, 0, 0);
+    expect(shooter.wanted).toBe(1);
+
+    // Killing the player raises wanted further
+    for (let i = 0; i < 5; i++) {
+      clock += 0.4;
+      room.handleShoot(shooter, 0, 0);
+    }
+    expect(victim.dead).toBe(true);
+    expect(shooter.wanted).toBeGreaterThanOrEqual(2);
+
+    // Tick enough for police forces to spawn
+    for (let i = 0; i < 25; i++) {
+      clock += 0.05;
+      room.tick();
+    }
+    expect(room.police.cops.size).toBeGreaterThan(0);
+    const snap = room.snapshotFor(shooter);
+    expect(snap.self.wanted).toBe(shooter.wanted);
+    expect(snap.police?.length ?? 0).toBeGreaterThan(0);
+
+    // Evading out of sight clears wanted and grants reward
+    for (const cop of room.police.cops.values()) {
+      cop.move.x = shooter.move.x + 120;
+      cop.move.z = shooter.move.z + 120;
+      if (cop.vehicleId !== null) {
+        const vehicle = room.vehicles.get(cop.vehicleId);
+        if (vehicle) {
+          vehicle.car.x = cop.move.x;
+          vehicle.car.z = cop.move.z;
+        }
+      }
+    }
+    const moneyBeforeEvade = shooter.money;
+    const wantedBeforeEvade = shooter.wanted;
+    clock += 0.1;
+    room.tick();
+    expect(shooter.evading).toBe(true);
+    shooter.evadeTimer = 0.15;
+    for (let i = 0; i < 3; i++) {
+      clock += 0.1;
+      room.tick();
+    }
+    expect(shooter.wanted).toBe(0);
+    expect(shooter.evading).toBe(false);
+    expect(shooter.money).toBe(moneyBeforeEvade + POLICE.evadeRewardPerStar * wantedBeforeEvade);
+
+    // Death clears wanted and charges hospital fee
+    shooter.wanted = 2;
+    const beforeFee = shooter.money;
+    room.damageFromCop(-1, shooter, 200, 0);
+    expect(shooter.dead).toBe(true);
+    expect(shooter.wanted).toBe(0);
+    expect(shooter.money).toBe(beforeFee - POLICE.hospitalFee);
     store.close();
   });
 });

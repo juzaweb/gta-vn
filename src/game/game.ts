@@ -30,7 +30,7 @@ import type { CityRender } from '../render/city';
 import { Effects } from '../render/effects';
 import { Humanoid } from '../render/humanoid';
 import { MinimapRenderer } from '../render/minimap';
-import type { MinimapPlayer, MinimapVehicle } from '../render/minimap';
+import type { MinimapCop, MinimapPlayer, MinimapVehicle } from '../render/minimap';
 import { createScene } from '../render/scene';
 import type { SceneBundle } from '../render/scene';
 import { ChatUI } from '../ui/chat';
@@ -67,6 +67,7 @@ export class Game {
   private avatar: Humanoid | null = null;
   private timeline = new SnapshotTimeline();
   private readonly remotes = new Map<number, RemotePlayer>();
+  private readonly policeVisuals = new Map<number, RemotePlayer>();
   private readonly vehicleVisuals = new Map<number, VehicleEntry>();
   private roster = new Map<number, RosterEntry>();
 
@@ -120,6 +121,7 @@ export class Game {
     }
 
     this.clearRemotes();
+    this.clearPolice();
     this.clearVehicles();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
@@ -284,10 +286,12 @@ export class Game {
 
     this.effects.update(dt);
     this.syncRemotes(dt, nowMs);
+    this.syncPolice(dt, nowMs);
     this.syncVehicles(dt, nowMs);
 
     const carSpeed = this.predictor.car?.speed ?? 0;
     this.audio.engine(carSpeed, VEHICLES[this.predictor.carType].maxSpeed, inVehicle);
+    this.updateSirenAudio();
 
     this.updateMinimap();
     this.updateHud(dt, self);
@@ -432,7 +436,7 @@ export class Game {
 
       entry.visual.group.position.set(pose.x, 0, pose.z);
       entry.visual.group.rotation.y = pose.yaw;
-      entry.visual.update(dt, pose.speed);
+      entry.visual.update(dt, pose.speed, pose.type === 3 && pose.driverId !== 0);
     }
 
     if (selfVehicle !== 0) {
@@ -440,7 +444,11 @@ export class Game {
       if (entry) {
         entry.visual.group.position.set(this.visual.x, 0, this.visual.z);
         entry.visual.group.rotation.y = this.carYawVisual;
-        entry.visual.update(dt, this.predictor.car?.speed ?? 0);
+        entry.visual.update(
+          dt,
+          this.predictor.car?.speed ?? 0,
+          this.predictor.carType === 'police',
+        );
       }
     }
 
@@ -451,6 +459,77 @@ export class Game {
         this.vehicleVisuals.delete(id);
       }
     }
+  }
+
+  private syncPolice(dt: number, nowMs: number): void {
+    const latest = this.timeline.latest;
+    if (!latest) return;
+    const seen = new Set<number>();
+
+    for (const id of latest.police.keys()) {
+      seen.add(id);
+      const pose = this.timeline.samplePolice(id);
+      if (!pose) continue;
+
+      let cop = this.policeVisuals.get(id);
+      if (!cop) {
+        const humanoid = new Humanoid(0);
+        humanoid.setPolice();
+        humanoid.setName('Cảnh sát');
+        this.sceneBundle.scene.add(humanoid.group);
+        cop = { humanoid, lastSeen: nowMs };
+        this.policeVisuals.set(id, cop);
+      }
+
+      cop.lastSeen = nowMs;
+      const inCar = (pose.flags & PLAYER_FLAG.inVehicle) !== 0;
+      cop.humanoid.group.visible = !inCar;
+      if (!inCar) {
+        cop.humanoid.group.position.set(pose.x, pose.y, pose.z);
+        cop.humanoid.group.rotation.y = pose.yaw;
+        cop.humanoid.setDead((pose.flags & PLAYER_FLAG.dead) !== 0);
+        cop.humanoid.setWeapon(pose.weapon);
+        cop.humanoid.update(
+          dt,
+          (pose.flags & PLAYER_FLAG.moving) !== 0,
+          (pose.flags & PLAYER_FLAG.sprinting) !== 0,
+          false,
+        );
+        const distance = Math.hypot(pose.x - this.visual.x, pose.z - this.visual.z);
+        cop.humanoid.setNameVisible(distance < 40);
+      }
+    }
+
+    for (const [id, cop] of this.policeVisuals) {
+      if (!seen.has(id) && nowMs - cop.lastSeen > 1200) {
+        cop.humanoid.dispose();
+        this.policeVisuals.delete(id);
+      }
+    }
+  }
+
+  private updateSirenAudio(): void {
+    const latest = this.timeline.latest;
+    if (!latest) {
+      this.audio.siren(false, 999);
+      return;
+    }
+    let nearest = 999;
+    for (const id of latest.vehicles.keys()) {
+      const pose = this.timeline.sampleVehicle(id);
+      if (!pose || pose.type !== 3 || pose.driverId === 0) continue;
+      const d = Math.hypot(pose.x - this.visual.x, pose.z - this.visual.z);
+      if (d < nearest) nearest = d;
+    }
+    if ((this.selfSnapshot?.wanted ?? 0) > 0 && nearest > 85) {
+      for (const id of latest.police.keys()) {
+        const pose = this.timeline.samplePolice(id);
+        if (!pose || (pose.flags & PLAYER_FLAG.dead) !== 0) continue;
+        const d = Math.hypot(pose.x - this.visual.x, pose.z - this.visual.z);
+        if (d < nearest) nearest = d;
+      }
+    }
+    this.audio.siren(nearest < 85, nearest);
   }
 
   private updateMinimap(): void {
@@ -482,7 +561,22 @@ export class Game {
       }
     }
 
-    this.minimap.draw({ x: this.visual.x, z: this.visual.z, yaw: this.camera.yaw }, players, vehicles);
+    const cops: MinimapCop[] = [];
+    if (latest) {
+      for (const id of latest.police.keys()) {
+        const pose = this.timeline.samplePolice(id);
+        if (pose) {
+          cops.push({ x: pose.x, z: pose.z, dead: (pose.flags & PLAYER_FLAG.dead) !== 0 });
+        }
+      }
+    }
+
+    this.minimap.draw(
+      { x: this.visual.x, z: this.visual.z, yaw: this.camera.yaw },
+      players,
+      vehicles,
+      cops,
+    );
   }
 
   private updateHud(dt: number, self: SelfSnapshot | null): void {
@@ -510,6 +604,8 @@ export class Game {
       deaths: self?.deaths ?? 0,
       fps: this.fps,
       inVehicle: (self?.inVehicle ?? 0) !== 0,
+      wanted: self?.wanted ?? 0,
+      evading: self?.evading ?? false,
     });
   }
 
@@ -622,16 +718,17 @@ export class Game {
     if (id === this.selfId) {
       return new THREE.Vector3(this.visual.x, this.visual.y + 1.15, this.visual.z);
     }
-    const remote = this.remotes.get(id);
-    if (!remote) return null;
+    const target = id < 0 ? this.policeVisuals.get(-id) : this.remotes.get(id);
+    if (!target) return null;
     return new THREE.Vector3(
-      remote.humanoid.group.position.x,
-      remote.humanoid.group.position.y + 1.15,
-      remote.humanoid.group.position.z,
+      target.humanoid.group.position.x,
+      target.humanoid.group.position.y + 1.15,
+      target.humanoid.group.position.z,
     );
   }
 
   private nameOf(id: number): string {
+    if (id < 0) return 'Cảnh sát';
     if (id === this.selfId) return this.playerName;
     return this.roster.get(id)?.name ?? `#${id}`;
   }
@@ -649,6 +746,11 @@ export class Game {
     this.remotes.clear();
   }
 
+  private clearPolice(): void {
+    for (const cop of this.policeVisuals.values()) cop.humanoid.dispose();
+    this.policeVisuals.clear();
+  }
+
   private clearVehicles(): void {
     for (const entry of this.vehicleVisuals.values()) entry.visual.dispose();
     this.vehicleVisuals.clear();
@@ -658,6 +760,7 @@ export class Game {
     this.running = false;
     cancelAnimationFrame(this.rafId);
     this.clearRemotes();
+    this.clearPolice();
     this.clearVehicles();
     this.avatar?.dispose();
     this.input.dispose();

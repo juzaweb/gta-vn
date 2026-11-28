@@ -133,10 +133,25 @@ export class Humanoid {
   setSkin(skin: number): void {
     const tone = SKIN_COLORS[skin % SKIN_COLORS.length];
     const jacket = JACKETS[skin % JACKETS.length];
-    const pants = PANTS[skin % PANTS.length];
     (this.torso.material as THREE.MeshStandardMaterial).color.setHex(jacket);
     (this.head.material as THREE.MeshStandardMaterial).color.setHex(tone);
     (this.hair.material as THREE.MeshStandardMaterial).color.setHex(0x241b16);
+  }
+
+  setPolice(): void {
+    (this.torso.material as THREE.MeshStandardMaterial).color.setHex(0x1b325f);
+    (this.hair.material as THREE.MeshStandardMaterial).color.setHex(0x14264a);
+    const capBrim = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.31, 0.03, 0.14)),
+      this.material(0x0f1b33),
+    );
+    capBrim.position.set(0, 1.88, -0.14);
+    const badge = new THREE.Mesh(
+      this.geometry(new THREE.BoxGeometry(0.08, 0.06, 0.03)),
+      this.material(0xf0b429),
+    );
+    badge.position.set(0, 1.92, -0.16);
+    this.body.add(capBrim, badge);
   }
 
   setWeapon(index: number): void {

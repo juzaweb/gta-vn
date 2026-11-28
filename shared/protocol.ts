@@ -70,6 +70,7 @@ export type PlayerRow = [
   number,
 ];
 export type VehicleRow = [number, number, number, number, number, number, number, number];
+export type PoliceRow = [number, number, number, number, number, number, number, number];
 
 export interface SelfSnapshot {
   id: number;
@@ -92,6 +93,8 @@ export interface SelfSnapshot {
   inVehicle: number;
   kills: number;
   deaths: number;
+  wanted: number;
+  evading: boolean;
 }
 
 export type GameEvent =
@@ -110,6 +113,7 @@ export interface SnapshotMessage {
   self: SelfSnapshot;
   p: PlayerRow[];
   v: VehicleRow[];
+  police?: PoliceRow[];
   ev: GameEvent[];
 }
 

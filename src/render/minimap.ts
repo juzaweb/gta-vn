@@ -10,6 +10,12 @@ export interface MinimapVehicle {
   z: number;
 }
 
+export interface MinimapCop {
+  x: number;
+  z: number;
+  dead: boolean;
+}
+
 const VIEW_RADIUS = 85;
 
 export class MinimapRenderer {
@@ -31,6 +37,7 @@ export class MinimapRenderer {
     self: { x: number; z: number; yaw: number },
     players: MinimapPlayer[],
     vehicles: MinimapVehicle[],
+    cops: MinimapCop[] = [],
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -71,6 +78,21 @@ export class MinimapRenderer {
       ctx.arc(player.x, player.z, 2.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.8)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+
+    const sirenRed = Math.floor(performance.now() / 220) % 2 === 0;
+    for (const cop of cops) {
+      if (cop.dead) continue;
+      if (Math.abs(cop.x - self.x) > VIEW_RADIUS || Math.abs(cop.z - self.z) > VIEW_RADIUS) {
+        continue;
+      }
+      ctx.fillStyle = sirenRed ? '#ff3b30' : '#2f80ed';
+      ctx.beginPath();
+      ctx.arc(cop.x, cop.z, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(10, 12, 16, 0.85)';
       ctx.lineWidth = 0.8;
       ctx.stroke();
     }

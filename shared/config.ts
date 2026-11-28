@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -101,7 +101,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg'];
 export const WEAPON_BY_INDEX: WeaponId[] = ['pistol', 'smg'];
 
-export type VehicleType = 'sedan' | 'sport' | 'truck';
+export type VehicleType = 'sedan' | 'sport' | 'truck' | 'police';
 
 export interface VehicleSpec {
   index: number;
@@ -165,10 +165,46 @@ export const VEHICLES: Record<VehicleType, VehicleSpec> = {
     height: 2.1,
     colors: [0x6d6f61, 0x8a3b2d, 0x3f5a6b, 0xb0a888],
   },
+  police: {
+    index: 3,
+    label: 'Xe cảnh sát',
+    maxSpeed: 31,
+    accel: 12.5,
+    brake: 20,
+    reverseMax: 9,
+    steerRate: 2.0,
+    drag: 0.48,
+    radius: 1.45,
+    length: 4.5,
+    width: 1.92,
+    height: 1.38,
+    colors: [0x141923],
+  },
 };
 
-export const VEHICLE_ORDER: VehicleType[] = ['sedan', 'sport', 'truck'];
-export const VEHICLE_BY_INDEX: VehicleType[] = ['sedan', 'sport', 'truck'];
+export const VEHICLE_ORDER: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
+export const VEHICLE_BY_INDEX: VehicleType[] = ['sedan', 'sport', 'truck', 'police'];
+
+export const POLICE = {
+  maxUnitsGlobal: 16,
+  maxVehiclesGlobal: 6,
+  sightRadius: 45,
+  nearShotRadius: 28,
+  evadeBaseSec: 15,
+  evadePerStarSec: 5,
+  evadeRewardPerStar: 25,
+  killReward: 20,
+  hospitalFee: 50,
+  maxHealth: 80,
+  walkSpeed: 4.6,
+  chaseSpeed: 6.4,
+  fireIntervalPistol: 0.72,
+  fireIntervalSmg: 0.24,
+  aiSpreadByStar: [0, 0.11, 0.085, 0.065, 0.048, 0.036],
+  despawnDist: 145,
+  despawnDeadSec: 5,
+  stuckSec: 1.5,
+} as const;
 
 export const SKIN_COLORS = [
   0xe8b48a, 0x8f5b3a, 0xd9a06a, 0x6b4630, 0xf0cfa8, 0x5c4033, 0xd8a382, 0x9c6b4a,

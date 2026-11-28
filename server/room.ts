@@ -6,6 +6,7 @@ import {
   MAX_PLAYERS,
   PLAYER,
   PLAYER_FLAG,
+  POLICE,
   PROTOCOL_VERSION,
   RATE_LIMITS,
   TICK_RATE,
@@ -20,6 +21,7 @@ import type {
   ChatMessage,
   GameEvent,
   PlayerRow,
+  PoliceRow,
   RosterEntry,
   SelfSnapshot,
   ServerMessage,
@@ -48,6 +50,7 @@ import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import type { CarState } from '../shared/sim/vehicle';
 import type { ProfileStore } from './persistence';
+import { PoliceManager } from './police';
 
 export interface PlayerConnection {
   send(data: string): void;
@@ -75,6 +78,9 @@ export interface ServerPlayer {
   budgetAt: number;
   lastChatAt: number;
   joinedAt: number;
+  wanted: number;
+  evadeTimer: number;
+  evading: boolean;
 }
 
 export interface ServerVehicle {
@@ -92,12 +98,15 @@ export class GameRoom {
   readonly city: CityLayout;
   readonly players = new Map<number, ServerPlayer>();
   readonly vehicles = new Map<number, ServerVehicle>();
+  readonly police = new PoliceManager();
   events: GameEvent[] = [];
   tickCount = 0;
 
   private nextPlayerId = 1;
+  private nextVehicleId = 1;
   private spawnCursor = 0;
   private hashTick = -1;
+  private lastTickAt: number;
   private readonly playerHash = new SpatialHash<ServerPlayer>(32);
   private readonly vehicleHash = new SpatialHash<ServerVehicle>(32);
   private readonly nearbyPlayers: ServerPlayer[] = [];
@@ -109,17 +118,21 @@ export class GameRoom {
     now: () => number = () => Date.now() / 1000,
   ) {
     this.now = now;
+    this.lastTickAt = now();
     this.city = getCity();
-    let id = 1;
     for (const spot of this.city.parking) {
+      const id = this.nextVehicleId++;
       this.vehicles.set(id, {
         id,
         type: spot.type,
         car: createCarState(spot.x, spot.z, spot.yaw),
         driverId: null,
       });
-      id++;
     }
+  }
+
+  allocateVehicleId(): number {
+    return this.nextVehicleId++;
   }
 
   playerCount(): number {
@@ -173,6 +186,9 @@ export class GameRoom {
       budgetAt: now,
       lastChatAt: 0,
       joinedAt: now,
+      wanted: 0,
+      evadeTimer: 0,
+      evading: false,
     };
 
     this.players.set(player.id, player);
@@ -290,8 +306,13 @@ export class GameRoom {
     };
     const dir = applySpread(shotDirection(yaw, pitch), spec.spread);
     const targets = [];
+    let nearOtherPlayer = false;
+    const nearSq = POLICE.nearShotRadius * POLICE.nearShotRadius;
     for (const other of this.players.values()) {
       if (other.id === player.id) continue;
+      if (!other.dead && dist2XZ(player.move.x, player.move.z, other.move.x, other.move.z) <= nearSq) {
+        nearOtherPlayer = true;
+      }
       targets.push({
         id: other.id,
         x: other.move.x,
@@ -300,6 +321,7 @@ export class GameRoom {
         alive: !other.dead,
       });
     }
+    this.police.appendShotTargets(targets);
     const hit = castShot(origin, dir, spec.range, targets, this.city.colliders, player.id);
     this.events.push({
       k: 'shot',
@@ -313,9 +335,29 @@ export class GameRoom {
       ez: r2(hit.z),
     });
     if (hit.kind === 'player') {
-      const victim = this.players.get(hit.targetId);
-      if (victim) this.damage(player, victim, spec.damage, spec.index);
+      if (hit.targetId < 0) {
+        this.addWanted(player, 1, false);
+        this.police.damageCop(-hit.targetId, spec.damage, player, spec.index, now, this);
+      } else {
+        const victim = this.players.get(hit.targetId);
+        if (victim) {
+          this.addWanted(player, 1, false);
+          this.damage(player, victim, spec.damage, spec.index);
+        }
+      }
+    } else if (nearOtherPlayer) {
+      this.addWanted(player, 1, false);
     }
+  }
+
+  private addWanted(player: ServerPlayer, minStars: number, increment: boolean): void {
+    const next = increment
+      ? Math.min(5, player.wanted + 1)
+      : Math.max(player.wanted, minStars);
+    if (next <= 0) return;
+    player.wanted = next;
+    player.evading = false;
+    player.evadeTimer = POLICE.evadeBaseSec + player.wanted * POLICE.evadePerStarSec;
   }
 
   private damage(killer: ServerPlayer, victim: ServerPlayer, amount: number, weapon: number): void {
@@ -324,14 +366,34 @@ export class GameRoom {
     this.events.push({ k: 'hit', id: killer.id, target: victim.id, dmg: Math.round(amount) });
     if (victim.hp > 0) return;
 
+    this.killPlayer(killer.id, victim, weapon);
+    killer.kills += 1;
+    killer.money += PLAYER.killReward;
+    this.addWanted(killer, 1, true);
+  }
+
+  damageFromCop(copId: number, victim: ServerPlayer, amount: number, weapon: number): void {
+    if (victim.dead) return;
+    victim.hp = Math.max(0, victim.hp - amount);
+    this.events.push({ k: 'hit', id: copId, target: victim.id, dmg: Math.round(amount) });
+    if (victim.hp > 0) return;
+
+    this.killPlayer(copId, victim, weapon);
+  }
+
+  private killPlayer(killerId: number, victim: ServerPlayer, weapon: number): void {
     victim.dead = true;
     victim.respawnAt = this.now() + PLAYER.respawnDelay;
     victim.deaths += 1;
     victim.loadout.reloadEnd = 0;
+    if (victim.wanted > 0) {
+      victim.money = Math.max(0, victim.money - POLICE.hospitalFee);
+      victim.wanted = 0;
+      victim.evading = false;
+      victim.evadeTimer = 0;
+    }
     this.releaseVehicle(victim);
-    killer.kills += 1;
-    killer.money += PLAYER.killReward;
-    this.events.push({ k: 'kill', id: killer.id, target: victim.id, weapon });
+    this.events.push({ k: 'kill', id: killerId, target: victim.id, weapon });
   }
 
   handleVehicle(player: ServerPlayer, action: 'enter' | 'exit'): void {
@@ -418,6 +480,9 @@ export class GameRoom {
   tick(): void {
     this.tickCount += 1;
     const now = this.now();
+    const dt = Math.min(0.25, Math.max(1 / TICK_RATE, now - this.lastTickAt));
+    this.lastTickAt = now;
+
     for (const player of this.players.values()) {
       if (player.dead) {
         if (now >= player.respawnAt) this.respawn(player);
@@ -427,7 +492,24 @@ export class GameRoom {
       if (player.vehicleId !== null && !this.vehicles.has(player.vehicleId)) {
         player.vehicleId = null;
       }
+      if (player.wanted > 0) {
+        if (this.police.anyCopSees(player, this.city)) {
+          player.evading = false;
+          player.evadeTimer = POLICE.evadeBaseSec + player.wanted * POLICE.evadePerStarSec;
+        } else {
+          player.evading = true;
+          player.evadeTimer -= dt;
+          if (player.evadeTimer <= 0) {
+            player.money += POLICE.evadeRewardPerStar * player.wanted;
+            player.wanted = 0;
+            player.evading = false;
+            player.evadeTimer = 0;
+          }
+        }
+      }
     }
+
+    this.police.tick(dt, now, this);
   }
 
   clearEvents(): void {
@@ -548,9 +630,14 @@ export class GameRoom {
       inVehicle: player.vehicleId ?? 0,
       kills: player.kills,
       deaths: player.deaths,
+      wanted: player.wanted,
+      evading: player.evading,
     };
 
-    return { t: 'snap', tick: this.tickCount, self, p: rows, v: vrows, ev: this.events };
+    const police: PoliceRow[] = this.police.rowsFor(px, pz);
+    return police.length > 0
+      ? { t: 'snap', tick: this.tickCount, self, p: rows, v: vrows, police, ev: this.events }
+      : { t: 'snap', tick: this.tickCount, self, p: rows, v: vrows, ev: this.events };
   }
 
   private flagsFor(player: ServerPlayer, now: number): number {

@@ -271,9 +271,43 @@ body {
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.55), 0 10px 26px rgba(0, 0, 0, 0.5);
 }
 
+.hud-wanted {
+  position: absolute;
+  top: 62px;
+  right: 22px;
+  display: none;
+  gap: 5px;
+  font-size: 24px;
+  line-height: 1;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
+}
+
+.hud-wanted.visible {
+  display: flex;
+}
+
+.hud-wanted span {
+  color: rgba(255, 255, 255, 0.22);
+}
+
+.hud-wanted span.active {
+  color: #ffd147;
+  filter: drop-shadow(0 0 6px rgba(240, 180, 41, 0.65));
+}
+
+.hud-wanted.evading span.active {
+  animation: wanted-blink 0.65s steps(2, start) infinite;
+}
+
+@keyframes wanted-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
 .hud-killfeed {
   position: absolute;
-  top: 74px;
+  top: 96px;
   right: 22px;
   display: flex;
   flex-direction: column;

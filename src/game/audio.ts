@@ -5,6 +5,8 @@ export class GameAudio {
   private engineGain: GainNode | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
   private enabled = true;
 
   ensure(): void {
@@ -44,6 +46,21 @@ export class GameAudio {
     this.engineOsc = osc;
     this.engineFilter = filter;
     this.engineGain = gain;
+
+    const sirenOsc = ctx.createOscillator();
+    sirenOsc.type = 'triangle';
+    sirenOsc.frequency.value = 660;
+    const sirenFilter = ctx.createBiquadFilter();
+    sirenFilter.type = 'lowpass';
+    sirenFilter.frequency.value = 1400;
+    const sirenGain = ctx.createGain();
+    sirenGain.gain.value = 0;
+    sirenOsc.connect(sirenFilter);
+    sirenFilter.connect(sirenGain);
+    sirenGain.connect(master);
+    sirenOsc.start();
+    this.sirenOsc = sirenOsc;
+    this.sirenGain = sirenGain;
     void ctx.resume();
   }
 
@@ -141,8 +158,21 @@ export class GameAudio {
     this.engineFilter.frequency.setTargetAtTime(320 + ratio * 900, now, 0.15);
   }
 
+  siren(active: boolean, distance: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sirenOsc || !this.sirenGain) return;
+    const now = ctx.currentTime;
+    const atten = active && this.enabled && distance < 85 ? Math.max(0, 1 - distance / 85) : 0;
+    this.sirenGain.gain.setTargetAtTime(atten * 0.085, now, 0.08);
+    if (atten > 0) {
+      const freq = 640 + Math.sin(now * 5.4) * 210;
+      this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
+    }
+  }
+
   dispose(): void {
     this.engineOsc?.stop();
+    this.sirenOsc?.stop();
     void this.ctx?.close();
     this.ctx = null;
     this.master = null;
@@ -150,5 +180,7 @@ export class GameAudio {
     this.engineGain = null;
     this.engineOsc = null;
     this.engineFilter = null;
+    this.sirenGain = null;
+    this.sirenOsc = null;
   }
 }

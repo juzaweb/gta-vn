@@ -13,6 +13,8 @@ export interface HudState {
   deaths: number;
   fps: number;
   inVehicle: boolean;
+  wanted: number;
+  evading: boolean;
 }
 
 export interface ScoreRow {
@@ -33,6 +35,9 @@ const TEMPLATE = /* html */ `
       </div>
     </div>
     <div class="hud-money" data-el="money">$0</div>
+    <div class="hud-wanted" data-el="wanted">
+      <span>★</span><span>★</span><span>★</span><span>★</span><span>★</span>
+    </div>
     <div class="hud-killfeed" data-el="killfeed"></div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
@@ -79,6 +84,8 @@ export class Hud {
   private readonly pingEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
   private readonly moneyEl: HTMLElement;
+  private readonly wantedEl: HTMLElement;
+  private readonly wantedStars: HTMLElement[];
   private readonly killfeed: HTMLElement;
   private readonly nameEl: HTMLElement;
   private readonly healthFill: HTMLElement;
@@ -112,6 +119,8 @@ export class Hud {
     this.pingEl = el(hud, 'ping');
     this.fpsEl = el(hud, 'fps');
     this.moneyEl = el(hud, 'money');
+    this.wantedEl = el(hud, 'wanted');
+    this.wantedStars = Array.from(this.wantedEl.querySelectorAll('span'));
     this.killfeed = el(hud, 'killfeed');
     this.nameEl = el(hud, 'playername');
     this.healthFill = el(hud, 'healthfill');
@@ -158,6 +167,11 @@ export class Hud {
       this.deathCountdown.textContent = `Hồi sinh sau ${Math.max(0, state.respawnIn).toFixed(1)} giây`;
     }
     this.root.classList.toggle('in-vehicle', state.inVehicle);
+    this.wantedEl.classList.toggle('visible', state.wanted > 0);
+    this.wantedEl.classList.toggle('evading', state.wanted > 0 && state.evading);
+    for (let i = 0; i < this.wantedStars.length; i++) {
+      this.wantedStars[i].classList.toggle('active', i < state.wanted);
+    }
   }
 
   setStatus(text: string, kind: 'ok' | 'warn' | 'bad'): void {

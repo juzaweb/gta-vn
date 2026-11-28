@@ -7,6 +7,8 @@ export class CarVisual {
   private readonly wheels: THREE.Mesh[] = [];
   private readonly disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
   private readonly wheelRadius: number;
+  private sirenRed: THREE.MeshStandardMaterial | null = null;
+  private sirenBlue: THREE.MeshStandardMaterial | null = null;
 
   constructor(type: VehicleType, colorSeed: number) {
     const spec = VEHICLES[type];
@@ -81,6 +83,47 @@ export class CarVisual {
         cabin.position.z - cabinLength / 2 + 0.02,
       );
       this.group.add(windshield);
+
+      if (type === 'police') {
+        const doorWhite = new THREE.MeshStandardMaterial({ color: 0xeef2f7, roughness: 0.45 });
+        const doorPanel = new THREE.Mesh(
+          this.geometry(new THREE.BoxGeometry(spec.width + 0.02, chassisHeight * 0.85, spec.length * 0.42)),
+          doorWhite,
+        );
+        doorPanel.position.set(0, chassisY + 0.02, spec.length * 0.03);
+        const roofWhite = new THREE.Mesh(
+          this.geometry(new THREE.BoxGeometry(spec.width * 0.82, 0.05, cabinLength * 0.92)),
+          doorWhite,
+        );
+        roofWhite.position.set(0, cabin.position.y + cabinHeight / 2 + 0.02, cabin.position.z);
+
+        this.sirenRed = new THREE.MeshStandardMaterial({
+          color: 0xff2a2a,
+          emissive: 0xff2a2a,
+          emissiveIntensity: 0.2,
+          roughness: 0.3,
+        });
+        this.sirenBlue = new THREE.MeshStandardMaterial({
+          color: 0x2a88ff,
+          emissive: 0x2a88ff,
+          emissiveIntensity: 0.2,
+          roughness: 0.3,
+        });
+        this.disposables.push(doorWhite, this.sirenRed, this.sirenBlue);
+
+        const barY = cabin.position.y + cabinHeight / 2 + 0.09;
+        const barRed = new THREE.Mesh(
+          this.geometry(new THREE.BoxGeometry(spec.width * 0.3, 0.1, 0.22)),
+          this.sirenRed,
+        );
+        barRed.position.set(-spec.width * 0.18, barY, cabin.position.z);
+        const barBlue = new THREE.Mesh(
+          this.geometry(new THREE.BoxGeometry(spec.width * 0.3, 0.1, 0.22)),
+          this.sirenBlue,
+        );
+        barBlue.position.set(spec.width * 0.18, barY, cabin.position.z);
+        this.group.add(doorPanel, roofWhite, barRed, barBlue);
+      }
     }
 
     const lightMaterial = new THREE.MeshStandardMaterial({
@@ -149,9 +192,19 @@ export class CarVisual {
     return geometry;
   }
 
-  update(dt: number, speed: number): void {
+  update(dt: number, speed: number, sirenActive = false): void {
     const spin = (speed * dt) / this.wheelRadius;
     for (const wheel of this.wheels) wheel.rotation.x -= spin;
+    if (this.sirenRed && this.sirenBlue) {
+      if (sirenActive) {
+        const phase = Math.floor(performance.now() / 160) % 2 === 0;
+        this.sirenRed.emissiveIntensity = phase ? 3.2 : 0.15;
+        this.sirenBlue.emissiveIntensity = phase ? 0.15 : 3.2;
+      } else {
+        this.sirenRed.emissiveIntensity = 0.15;
+        this.sirenBlue.emissiveIntensity = 0.15;
+      }
+    }
   }
 
   dispose(): void {
