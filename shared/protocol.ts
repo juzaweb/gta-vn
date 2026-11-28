@@ -164,6 +164,27 @@ export interface MissionSnapshot {
   progress: number;
 }
 
+export type HeistStage = 'drill' | 'loot' | 'escape';
+export type HeistObjective = 'drill' | 'grab' | 'deliver';
+
+export interface HeistSnapshot {
+  stage: HeistStage;
+  timeLeft: number;
+  objective: HeistObjective;
+  x: number;
+  z: number;
+  bankX: number;
+  bankZ: number;
+  progress: number;
+  heat: number;
+  overheat: number;
+  alarm: boolean;
+  bags: number;
+  bagValue: number;
+  participants: number;
+  drop?: { x: number; z: number };
+}
+
 export type FreemodeEventKind = 'armored_truck' | 'race' | 'turf';
 export type FreemodeEventPhase = 'announce' | 'active';
 
@@ -215,6 +236,8 @@ export interface SelfSnapshot {
   tuning: number;
   mission?: MissionSnapshot;
   gang?: GangBadge;
+  /** Active bank heist state, only sent to participants. */
+  heist?: HeistSnapshot;
 }
 
 export interface GangBadge {
@@ -588,6 +611,28 @@ export function isValidFreemodeEventState(value: unknown): value is FreemodeEven
   for (const row of s.top) {
     if (!Array.isArray(row) || row.length !== 3) return false;
     if (!isInt(row[0]) || typeof row[1] !== 'string' || !isNum(row[2])) return false;
+  }
+  return true;
+}
+
+export function isValidHeistSnapshot(value: unknown): value is HeistSnapshot {
+  const s = obj(value);
+  if (!s) return false;
+  if (s.stage !== 'drill' && s.stage !== 'loot' && s.stage !== 'escape') return false;
+  if (s.objective !== 'drill' && s.objective !== 'grab' && s.objective !== 'deliver') {
+    return false;
+  }
+  if (!isNum(s.timeLeft) || s.timeLeft < 0) return false;
+  if (!isNum(s.x) || !isNum(s.z) || !isNum(s.bankX) || !isNum(s.bankZ)) return false;
+  if (!inRange(s.progress, 0, 1) || !inRange(s.heat, 0, 1)) return false;
+  if (!isNum(s.overheat) || s.overheat < 0) return false;
+  if (!isBool(s.alarm)) return false;
+  if (!isInt(s.bags) || s.bags < 0) return false;
+  if (!isNum(s.bagValue) || s.bagValue < 0) return false;
+  if (!isInt(s.participants) || s.participants < 1) return false;
+  if (s.drop !== undefined) {
+    const drop = obj(s.drop);
+    if (!drop || !isNum(drop.x) || !isNum(drop.z)) return false;
   }
   return true;
 }

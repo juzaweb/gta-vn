@@ -140,6 +140,8 @@ export class Effects {
   private beaconRing: THREE.Mesh | null = null;
   private eventBeacon: THREE.Mesh | null = null;
   private eventRing: THREE.Mesh | null = null;
+  private heistBeacon: THREE.Mesh | null = null;
+  private heistRing: THREE.Mesh | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
@@ -268,6 +270,46 @@ export class Effects {
       this.eventRing.position.set(target.x, 0.09, target.z);
       this.eventRing.scale.set(radius, 1, radius);
       (this.eventRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    }
+  }
+
+  setHeistBeacon(target: { x: number; z: number; color: number } | null): void {
+    if (!target) {
+      if (this.heistBeacon) this.heistBeacon.visible = false;
+      if (this.heistRing) this.heistRing.visible = false;
+      return;
+    }
+    if (!this.heistBeacon) {
+      const geo = new THREE.CylinderGeometry(0.5, 0.8, 50, 14, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.3,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.heistBeacon = new THREE.Mesh(geo, mat);
+      this.scene.add(this.heistBeacon);
+
+      const ringGeo = new THREE.RingGeometry(4.6, 5.2, 32);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: target.color,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.heistRing = new THREE.Mesh(ringGeo, ringMat);
+      this.scene.add(this.heistRing);
+    }
+    this.heistBeacon.visible = true;
+    this.heistBeacon.position.set(target.x, 25, target.z);
+    (this.heistBeacon.material as THREE.MeshBasicMaterial).color.setHex(target.color);
+    if (this.heistRing) {
+      this.heistRing.visible = true;
+      this.heistRing.position.set(target.x, 0.1, target.z);
+      (this.heistRing.material as THREE.MeshBasicMaterial).color.setHex(target.color);
     }
   }
 
@@ -436,6 +478,18 @@ export class Effects {
       this.beaconRing.geometry.dispose();
       (this.beaconRing.material as THREE.Material).dispose();
       this.beaconRing = null;
+    }
+    if (this.heistBeacon) {
+      this.scene.remove(this.heistBeacon);
+      this.heistBeacon.geometry.dispose();
+      (this.heistBeacon.material as THREE.Material).dispose();
+      this.heistBeacon = null;
+    }
+    if (this.heistRing) {
+      this.scene.remove(this.heistRing);
+      this.heistRing.geometry.dispose();
+      (this.heistRing.material as THREE.Material).dispose();
+      this.heistRing = null;
     }
   }
 }

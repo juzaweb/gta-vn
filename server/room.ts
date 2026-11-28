@@ -83,6 +83,7 @@ import type { CarState, VehicleTuningState } from '../shared/sim/vehicle';
 import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../shared/worldTime';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { FreemodeEventManager } from './events';
+import { HeistManager } from './heists';
 import { MissionManager } from './missions';
 import type { ProfileStore, StoredGang, StoredSafehouse } from './persistence';
 import { PoliceManager } from './police';
@@ -175,6 +176,7 @@ export class GameRoom {
   readonly traffic = new TrafficManager();
   readonly missions = new MissionManager();
   readonly freemodeEvents = new FreemodeEventManager();
+  readonly heists = new HeistManager();
   readonly grenades = new Map<number, GrenadeState>();
   events: GameEvent[] = [];
   tickCount = 0;
@@ -325,6 +327,7 @@ export class GameRoom {
     const player = this.players.get(id);
     if (!player) return;
     this.missions.removePlayer(id);
+    this.heists.removePlayer(id, this.now(), this);
     this.releaseVehicle(player);
     this.profiles.save(this.profileOf(player));
     const gangId = player.gangId;
@@ -970,11 +973,12 @@ export class GameRoom {
       return;
     }
 
+    const bagSlow = this.heists.speedMultiplier(player.id);
     stepPlayer(
       player.move,
       {
-        forward: msg.forward,
-        strafe: msg.strafe,
+        forward: msg.forward * bagSlow,
+        strafe: msg.strafe * bagSlow,
         jump: msg.jump,
         sprint: msg.sprint,
         dt: msg.dt,
@@ -1393,6 +1397,7 @@ export class GameRoom {
     victim.deaths += 1;
     victim.loadout.reloadEnd = 0;
     this.missions.onPlayerKilled(victim.id, killerId, this);
+    this.heists.onPlayerKilled(victim.id, killerId, this.now(), this);
     if (victim.wanted > 0) {
       victim.money = Math.max(0, victim.money - POLICE.hospitalFee);
       victim.wanted = 0;
@@ -1526,6 +1531,17 @@ export class GameRoom {
     return findNearestPoi(this.city.pois, x, z, kind, extraRadius);
   }
 
+  hasActiveMission(playerId: number): boolean {
+    return this.missions.hasActive(playerId);
+  }
+
+  cancelHeist(player: ServerPlayer): void {
+    const now = this.now();
+    if ((now - player.lastChatAt) * 1000 < CHAT_MIN_INTERVAL_MS) return;
+    player.lastChatAt = now;
+    this.heists.cancelPlayer(player, now, this);
+  }
+
   handleInteract(player: ServerPlayer): void {
     if (player.dead) return;
     const now = this.now();
@@ -1541,11 +1557,21 @@ export class GameRoom {
       return;
     }
 
+    if (this.heists.handleInteract(player, now, this)) return;
+
     const poi = this.nearestPoi(player.move.x, player.move.z, undefined, 0.5);
     if (!poi) return;
     if (poi.kind === 'robbery') {
+      if (this.heists.isParticipant(player.id)) {
+        this.notify(player.id, 'Bạn đang trong phi vụ cướp ngân hàng!', 'warn');
+        return;
+      }
       this.missions.startRobbery(player, poi, now, this);
     } else if (poi.kind === 'delivery') {
+      if (this.heists.isParticipant(player.id)) {
+        this.notify(player.id, 'Bạn đang trong phi vụ cướp ngân hàng!', 'warn');
+        return;
+      }
       this.missions.startDelivery(player, poi, now, this);
     } else if (poi.kind === 'safehouse') {
       const house = this.safehouses.get(poi.id);
@@ -1709,6 +1735,10 @@ export class GameRoom {
   }
 
   private tryPayNSpray(player: ServerPlayer, vehicle: ServerVehicle, now: number): boolean {
+    if (this.heists.isParticipant(player.id)) {
+      this.notify(player.id, "Không thể dùng Pay 'n' Spray khi đang cướp ngân hàng!", 'warn');
+      return false;
+    }
     if (now < player.sprayCooldownUntil) {
       const wait = Math.ceil(player.sprayCooldownUntil - now);
       this.notify(player.id, `Gara đang bận, thử lại sau ${wait}s`, 'warn');
@@ -1807,6 +1837,7 @@ export class GameRoom {
     this.traffic.tick(dt, now, this);
     this.missions.tick(dt, now, this);
     this.freemodeEvents.tick(dt, now, this);
+    this.heists.tick(dt, now, this);
     this.tickGrenades(dt);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
@@ -2214,6 +2245,8 @@ export class GameRoom {
         : 0,
     };
     if (mission) self.mission = mission;
+    const heist = this.heists.snapshotFor(player.id, this);
+    if (heist) self.heist = heist;
     if (player.gangTag) self.gang = { tag: player.gangTag, color: player.gangColor ?? 0 };
 
     const police: PoliceRow[] = this.police.rowsFor(px, pz);

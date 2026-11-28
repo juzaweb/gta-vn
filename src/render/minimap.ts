@@ -1,5 +1,5 @@
 import type { PoiPoint } from '../../shared/city';
-import type { FreemodeEventState } from '../../shared/protocol';
+import type { FreemodeEventState, HeistSnapshot } from '../../shared/protocol';
 
 export interface MinimapPlayer {
   x: number;
@@ -66,6 +66,7 @@ export class MinimapRenderer {
     missionTarget: MinimapMissionTarget | null = null,
     freemodeEvent: FreemodeEventState | null = null,
     safehouses: readonly MinimapSafehouse[] = [],
+    heist: HeistSnapshot | null = null,
   ): void {
     const ctx = this.ctx;
     const size = this.size;
@@ -111,7 +112,11 @@ export class MinimapRenderer {
                 ? '#f0b429'
                 : poi.kind === 'safehouse'
                   ? SAFEHOUSE_COLOR
-                  : '#ff7b00';
+                  : poi.kind === 'bank'
+                    ? '#f5c518'
+                    : poi.kind === 'fence'
+                      ? '#c084fc'
+                      : '#ff7b00';
       if (poi.kind === 'safehouse') continue;
       const label =
         poi.kind === 'ammu'
@@ -122,7 +127,11 @@ export class MinimapRenderer {
               ? '⚙'
               : poi.kind === 'robbery'
                 ? '$'
-                : 'D';
+                : poi.kind === 'bank'
+                  ? 'B'
+                  : poi.kind === 'fence'
+                    ? 'F'
+                    : 'D';
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);
@@ -229,6 +238,33 @@ export class MinimapRenderer {
       ctx.stroke();
     }
 
+    if (heist) {
+      ctx.strokeStyle = heist.stage === 'escape' ? 'rgba(192, 132, 252, 0.9)' : 'rgba(245, 197, 24, 0.9)';
+      ctx.fillStyle =
+        heist.stage === 'escape' ? 'rgba(192, 132, 252, 0.16)' : 'rgba(245, 197, 24, 0.16)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(heist.x, heist.z, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (heist.drop) {
+        ctx.fillStyle = '#d4c07a';
+        ctx.beginPath();
+        ctx.arc(heist.drop.x, heist.drop.z, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 12, 16, 0.85)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.fillStyle = '#0c1016';
+        ctx.font = 'bold 4.6px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('$', heist.drop.x, heist.drop.z + 0.2);
+      }
+    }
+
     ctx.restore();
 
     if (freemodeEvent) {
@@ -278,9 +314,29 @@ export class MinimapRenderer {
       ctx.stroke();
     }
 
+    if (heist) {
+      const dx = heist.x - self.x;
+      const dz = heist.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      const clamped = Math.min(dist, VIEW_RADIUS - 7);
+      const ratio = dist > 0.001 ? clamped / dist : 0;
+      const hx = half + dx * ratio * scale;
+      const hy = half + dz * ratio * scale;
+      ctx.fillStyle = heist.stage === 'escape' ? '#c084fc' : '#f5c518';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 6.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0c1016';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#0c1016';
+      ctx.font = 'bold 8px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(heist.stage === 'escape' ? 'F' : 'V', hx, hy + 0.5);
+    }
+
     ctx.save();
-    ctx.translate(half, half);
-    ctx.rotate(-self.yaw);
     ctx.fillStyle = '#f0b429';
     ctx.strokeStyle = 'rgba(12, 14, 18, 0.85)';
     ctx.lineWidth = 1.2;

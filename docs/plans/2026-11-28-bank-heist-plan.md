@@ -100,21 +100,21 @@ Nâng cấp trải nghiệm "cướp tiệm 15 giây" hiện có thành **phi v�
    - Đặt cooldown `now + cooldownSec` cho ngân hàng, xóa drops, broadcast kết quả.
 
 ## Task list
-- [ ] **P1 — Shared POIs, Config & Protocol**:
+- [x] **P1 — Shared POIs, Config & Protocol**:
   - `shared/config.ts`: thêm `HEISTS` (giá trị như trên) và hằng số nhãn/phần thưởng.
   - `shared/city.ts`: thêm `'bank' | 'fence'` vào `PoiKind`; thêm 2 bank + 2 fence vào `generatePois`; đảm bảo `findNearestPoi` trả đúng kind mới.
   - `shared/protocol.ts`: thêm `HeistStage`, `HeistSnapshot`, field `heist?: HeistSnapshot` trong `SelfSnapshot`, validator `isValidHeistSnapshot`.
-- [ ] **P2 — Server Heist Manager & Room Integration**:
+- [x] **P2 — Server Heist Manager & Room Integration**:
   - Tạo `server/heists.ts`: state machine `drill → loot → escape → done/failed`, xử lý start/join, drill toggle, overheat, alarm, nhặt/rơi túi, chia tiền, cooldown, `/huyheist`.
   - `server/room.ts`: khởi tạo `HeistManager`; route `handleInteract` cho bank/fence và ưu tiên heist; gọi `heists.tick`, `onPlayerKilled`, `removePlayer`; chặn `Pay 'n' Spray` khi đang trong heist; gắn `heist` vào `snapshotFor`; chặn bắt đầu robbery/delivery khi đang heist.
   - `server/gameServer.ts`: parse `/huyheist` trong `handleChat` (hoặc tách lệnh trước broadcast); không thêm case message mới.
-- [ ] **P3 — Client HUD, 3D Markers, Minimap & Audio**:
+- [x] **P3 — Client HUD, 3D Markers, Minimap & Audio**:
   - `src/ui/hud.ts` + `src/styles.css`: panel phi vụ riêng (giai đoạn, đếm ngược, thanh tiến độ khoan, thanh nhiệt, số túi/giá trị, số người), prompt `[E]` theo ngữ cảnh (bắt đầu / khoan / dừng khoan / nhặt túi / giao tiền), cảnh báo quá nhiệt.
   - `src/game/game.ts`: tính khoảng cách tới mục tiêu heist, đẩy `heist` vào `HudState`, vẽ mục tiêu trên minimap; prompt ưu tiên heist trước POI khác.
   - `src/render/city.ts`: thêm màu/marker cho `bank` (vàng kim) và `fence` (tím), biển hiệu ngân hàng; `src/render/effects.ts`: cột sáng tại két/điểm giao tiền khi đang làm phi vụ.
   - `src/render/minimap.ts`: icon `B`/`F`, vòng mục tiêu heist, icon túi tiền rơi.
   - `src/game/audio.ts`: vòng lặp tiếng khoan theo tiến độ, chuông báo động, tiếng nhặt túi và "ting" khi giao tiền.
-- [ ] **P4 — Testing & Verification**:
+- [x] **P4 — Testing & Verification**:
   - `tests/city.test.ts`: có ≥ 2 bank và ≥ 2 fence, id duy nhất, không trùng collider.
   - `tests/protocol.test.ts`: validator `HeistSnapshot` chấp nhận hợp lệ / từ chối dữ liệu sai.
   - `tests/heists.test.ts` (mới, dùng clock giả): khoan → quá nhiệt → báo động đúng mốc; mở két → nhặt túi; tẩu thoát chia tiền; gục làm rơi túi; timeout thất bại; cooldown chặn start lần 2.
@@ -148,9 +148,9 @@ So sánh: cướp tiệm `$200–$300`/90 giây, giao hàng `$250–$350`/60 gi�
 | Va chạm `E` với POI khác gần bank | POI cách ≥ 24 m; `handleInteract` route theo heist state trước, sau đó mới tới POI gần nhất |
 
 ## Definition of Done
-- [ ] Bắt đầu được phi vụ solo và nhóm 2–4 người tại 2 ngân hàng khác nhau.
-- [ ] Khoan có tiến độ/nhiệt/quá nhiệt, báo động đúng mốc 35% và 100%.
-- [ ] Nhặt túi, chạy chậm khi mang tiền, rơi túi khi gục và nhặt lại được.
-- [ ] Giao tiền tại fence, nhận đúng tiền + thưởng, broadcast kết quả, cooldown hoạt động.
-- [ ] HUD/minimap/âm thanh phản ánh đúng từng giai đoạn.
+- [x] Bắt đầu được phi vụ solo và nhóm 2–4 người tại 2 ngân hàng khác nhau.
+- [x] Khoan có tiến độ/nhiệt/quá nhiệt, báo động đúng mốc 35% và 100%.
+- [x] Nhặt túi, chạy chậm khi mang tiền, rơi túi khi gục và nhặt lại được.
+- [x] Giao tiền tại fence, nhận đúng tiền + thưởng, broadcast kết quả, cooldown hoạt động.
+- [x] HUD/minimap/âm thanh phản ánh đúng từng giai đoạn.
 - [ ] Toàn bộ test mới + cũ pass; `typecheck`, `build`, smoke test thành công.

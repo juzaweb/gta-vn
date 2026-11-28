@@ -1,4 +1,4 @@
-import { MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
+import { HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
 import type { VehicleType } from './config';
 import { makeAabb, pointInsideAabb } from './math';
 import type { Aabb } from './math';
@@ -39,7 +39,15 @@ export interface SpawnPoint {
   z: number;
 }
 
-export type PoiKind = 'ammu' | 'spray' | 'customs' | 'robbery' | 'delivery' | 'safehouse';
+export type PoiKind =
+  | 'ammu'
+  | 'spray'
+  | 'customs'
+  | 'robbery'
+  | 'delivery'
+  | 'safehouse'
+  | 'bank'
+  | 'fence';
 
 export interface PoiPos {
   x: number;
@@ -303,30 +311,31 @@ interface PoiCandidate {
   z: number;
   yaw: number;
   dist: number;
+  kind?: CityBlock['kind'];
 }
 
 /** Open spots on parking lots, parks and building fronts. */
 function poiCandidates(blocks: CityBlock[], colliders: Aabb[]): PoiCandidate[] {
   const candidates: PoiCandidate[] = [];
-  const pushCandidate = (x: number, z: number, yaw: number) => {
+  const pushCandidate = (x: number, z: number, yaw: number, kind: CityBlock['kind']) => {
     if (colliders.some((box) => pointInsideAabb(x, z, box, 3.2))) return;
-    candidates.push({ x, z, yaw, dist: Math.hypot(x, z) });
+    candidates.push({ x, z, yaw, dist: Math.hypot(x, z), kind });
   };
 
   for (const b of blocks) {
     if (b.kind === 'lot') {
-      pushCandidate(b.x, b.z, 0);
-      pushCandidate(b.x - 14, b.z + 14, Math.PI / 2);
+      pushCandidate(b.x, b.z, 0, b.kind);
+      pushCandidate(b.x - 14, b.z + 14, Math.PI / 2, b.kind);
     }
   }
   for (const b of blocks) {
     if (b.kind === 'park') {
-      pushCandidate(b.x - b.w * 0.3, b.z - b.d * 0.3, 0);
+      pushCandidate(b.x - b.w * 0.3, b.z - b.d * 0.3, 0, b.kind);
     }
   }
   for (const b of blocks) {
     if (b.kind === 'build') {
-      pushCandidate(b.x + b.w * 0.42, b.z, Math.PI / 2);
+      pushCandidate(b.x + b.w * 0.42, b.z, Math.PI / 2, b.kind);
     }
   }
   return candidates;
@@ -531,6 +540,32 @@ export function generatePois(
       price,
       spawnPos: spots.spawnPos,
       garagePos: spots.garagePos,
+    });
+  }
+
+  const openPool = candidates.filter((c) => c.kind === 'lot' || c.kind === 'park');
+  const heistPool = openPool.length > 0 ? openPool : candidates;
+  const heistFallback = [...candidates, ...intersectionCandidates(size, colliders)];
+  const heistSpecs: Array<{ kind: PoiKind; name: string; radius: number; target: number }> = [
+    { kind: 'bank', name: 'Ngân Hàng Trung Tâm', radius: HEISTS.bankRadius, target: size * 0.1 },
+    { kind: 'bank', name: 'Chi Nhánh Ngân Hàng Ngoại Ô', radius: HEISTS.bankRadius, target: size * 0.36 },
+    { kind: 'fence', name: 'Bến Cảng Rửa Tiền', radius: HEISTS.fenceRadius, target: size * 0.4 },
+    { kind: 'fence', name: 'Kho Rửa Tiền Nam', radius: HEISTS.fenceRadius, target: size * 0.28 },
+  ];
+  for (const spec of heistSpecs) {
+    const chosen =
+      pickNearestTo(heistPool, spec.target, 24, used, []) ??
+      pickNearestTo(heistFallback, spec.target, 24, used, []);
+    if (!chosen) continue;
+    used.push(chosen);
+    pois.push({
+      id: nextId++,
+      kind: spec.kind,
+      name: spec.name,
+      x: Math.round(chosen.x * 10) / 10,
+      z: Math.round(chosen.z * 10) / 10,
+      yaw: chosen.yaw,
+      radius: spec.radius,
     });
   }
 

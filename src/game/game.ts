@@ -3,6 +3,7 @@ import { findNearestPoi, getCity } from '../../shared/city';
 import type { PoiPoint } from '../../shared/city';
 import {
   DRIVEBY_WEAPONS,
+  HEISTS,
   INPUT_STEP,
   PAY_N_SPRAY,
   PLAYER,
@@ -136,6 +137,8 @@ export class Game {
   private wasInVehicle = false;
   private thunderTimer = 0;
   private nitroFxTimer = 0;
+  private lastHeistHeat = 0;
+  private drillHold = 0;
   private frames = 0;
   private fpsTimer = 0;
   private fps = 60;
@@ -515,6 +518,27 @@ export class Game {
       this.effects.setMissionBeacon(null);
     }
 
+    const heist = self?.heist;
+    if (heist) {
+      this.effects.setHeistBeacon({
+        x: heist.x,
+        z: heist.z,
+        color: heist.stage === 'escape' ? 0xc084fc : 0xf5c518,
+      });
+      if (heist.heat > this.lastHeistHeat + 1e-6) this.drillHold = 0.3;
+      else this.drillHold = Math.max(0, this.drillHold - dt);
+      this.audio.drill(
+        this.drillHold > 0 && heist.overheat <= 0 && heist.heat < 1,
+        heist.progress,
+      );
+      this.lastHeistHeat = heist.heat;
+    } else {
+      this.effects.setHeistBeacon(null);
+      this.drillHold = 0;
+      this.lastHeistHeat = 0;
+      this.audio.drill(false, 0);
+    }
+
     if (this.freemodeEvent) {
       const ev = this.freemodeEvent;
       const color =
@@ -599,7 +623,15 @@ export class Game {
       boost: inVehicle && boostDown,
     };
 
-    this.predictor.step(message, this.colliders);
+    const bagSlow =
+      !inVehicle && self.heist && self.heist.bags > 0
+        ? HEISTS.bagSlowFactor ** self.heist.bags
+        : 1;
+    const prediction =
+      bagSlow === 1
+        ? message
+        : { ...message, forward: forward * bagSlow, strafe: strafe * bagSlow };
+    this.predictor.step(prediction, this.colliders);
     this.net.sendInput(message);
   }
 
@@ -615,17 +647,21 @@ export class Game {
       this.audio.vehicleEnter();
     }
     if (this.input.consumeInteract()) {
-      const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
-      const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
-      const house = self.inVehicle === 0 ? this.nearestPoi('safehouse', 0.5) : null;
-      if (ammu) {
-        this.openShop(self);
-      } else if (customs) {
-        this.openTune(self);
-      } else if (house) {
-        this.openSafehouseDialog(house.id, self);
-      } else {
+      if (self.heist) {
         this.net.sendInteract();
+      } else {
+        const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
+        const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
+        const house = self.inVehicle === 0 ? this.nearestPoi('safehouse', 0.5) : null;
+        if (ammu) {
+          this.openShop(self);
+        } else if (customs) {
+          this.openTune(self);
+        } else if (house) {
+          this.openSafehouseDialog(house.id, self);
+        } else {
+          this.net.sendInteract();
+        }
       }
     }
     if (this.input.consumeLights()) {
@@ -1075,6 +1111,7 @@ export class Game {
       missionTarget,
       this.freemodeEvent,
       safehouses,
+      self.heist ?? null,
     );
   }
 
@@ -1101,15 +1138,54 @@ export class Game {
     const missionDist = self?.mission
       ? Math.hypot(self.mission.x - this.visual.x, self.mission.z - this.visual.z)
       : undefined;
+    const heist = self?.heist ?? null;
+    const heistDist = heist
+      ? Math.hypot(heist.x - this.visual.x, heist.z - this.visual.z)
+      : undefined;
     const nearPoi = self && !self.dead ? this.nearestPoi(undefined, 0.5) : null;
     let interactPrompt: string | null = null;
-    if (nearPoi && self) {
+    if (heist && self) {
+      const bankDist = Math.hypot(heist.bankX - this.visual.x, heist.bankZ - this.visual.z);
+      const vaultReach = heistDist !== undefined ? heistDist : Infinity;
+      if (heist.stage === 'drill') {
+        interactPrompt =
+          heist.overheat > 0
+            ? `Máy khoan quá nhiệt — chờ ${heist.overheat.toFixed(1)}s`
+            : vaultReach <= HEISTS.vaultRadius + 0.5
+              ? '[E] Bật/tắt máy khoan'
+              : '[E] Tới điểm két trong sân ngân hàng';
+      } else if (heist.stage === 'loot') {
+        if (vaultReach <= HEISTS.vaultRadius + 0.5) {
+          interactPrompt =
+            heist.bags >= HEISTS.maxBagsPerPlayer
+              ? 'Bạn đã mang đủ túi — hãy tẩu thoát!'
+              : '[E] Nhặt túi tiền';
+        } else if (bankDist <= HEISTS.bankRadius + 0.5) {
+          interactPrompt = '[E] Kết thúc hốt tiền (cả nhóm)';
+        } else {
+          interactPrompt = '[E] Tới đống tiền để nhặt túi';
+        }
+      } else if (heist.drop) {
+        const dropDist = Math.hypot(heist.drop.x - this.visual.x, heist.drop.z - this.visual.z);
+        interactPrompt =
+          dropDist <= HEISTS.dropPickupRadius + 0.5
+            ? '[E] Nhặt túi tiền rơi'
+            : `[E] Giao tiền tại điểm hẹn (${Math.round(heistDist ?? 0)} m)`;
+      } else {
+        interactPrompt = `[E] Giao tiền tại điểm hẹn (${Math.round(heistDist ?? 0)} m)`;
+      }
+    } else if (nearPoi && self) {
       if (nearPoi.kind === 'ammu' && self.inVehicle === 0) {
         interactPrompt = '[E] Mở cửa hàng Ammu-Nation';
       } else if (nearPoi.kind === 'spray' && self.inVehicle !== 0) {
         interactPrompt = `[E] Pay 'n' Spray ($${PAY_N_SPRAY.cost}) — Sửa xe & Xóa truy nã`;
       } else if (nearPoi.kind === 'customs' && self.inVehicle !== 0) {
         interactPrompt = '[E] LS Customs — Độ xe & nâng cấp Nitro';
+      } else if (nearPoi.kind === 'bank' && self.inVehicle === 0) {
+        interactPrompt =
+          self.wanted === 0
+            ? `[E] Cướp ${nearPoi.name}`
+            : '[E] Cần xóa truy nã trước khi cướp ngân hàng';
       } else if (nearPoi.kind === 'robbery' && self.inVehicle === 0 && !self.mission) {
         interactPrompt = `[E] Cướp ${nearPoi.name}`;
       } else if (nearPoi.kind === 'delivery' && self.inVehicle === 0 && !self.mission) {
@@ -1149,6 +1225,8 @@ export class Game {
       evading: self?.evading ?? false,
       mission: self?.mission,
       missionDist,
+      heist,
+      heistDist,
       event: this.freemodeEvent,
       eventDist: this.freemodeEvent
         ? Math.hypot(this.freemodeEvent.x - this.visual.x, this.freemodeEvent.z - this.visual.z)
@@ -1305,6 +1383,12 @@ export class Game {
             this.hud.showToast(event.text, event.tone ?? 'ok');
             if (event.text.includes("Pay 'n' Spray")) {
               this.audio.spray();
+            } else if (event.text.includes('báo động')) {
+              this.audio.alarm();
+            } else if (event.text.includes('túi tiền') || event.text.includes('túi rơi')) {
+              this.audio.heistPickup();
+            } else if (event.text.includes('điểm hẹn')) {
+              this.audio.cash();
             } else if (event.text.includes('Đang cướp')) {
               this.audio.alarm();
             } else if ((event.tone ?? 'ok') === 'ok') {

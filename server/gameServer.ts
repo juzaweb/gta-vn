@@ -6,6 +6,7 @@ import type { RawData } from 'ws';
 import {
   DEFAULT_DB_FILE,
   DEFAULT_STATIC_DIR,
+  HEIST_CHAT_COMMAND,
   MAX_MESSAGE_BYTES,
   MAX_PLAYERS,
   PROTOCOL_VERSION,
@@ -221,7 +222,8 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
           room.handleVehicle(player, message.action);
           break;
         case 'chat':
-          room.handleChat(player, message.text);
+          if (message.text === HEIST_CHAT_COMMAND.cancel) room.cancelHeist(player);
+          else room.handleChat(player, message.text);
           break;
         case 'reload':
           room.handleReload(player);

@@ -1,4 +1,10 @@
-import type { FreemodeEventState, GangBadge, MissionSnapshot } from '../../shared/protocol';
+import { HEISTS } from '../../shared/config';
+import type {
+  FreemodeEventState,
+  GangBadge,
+  HeistSnapshot,
+  MissionSnapshot,
+} from '../../shared/protocol';
 
 export interface HudState {
   hp: number;
@@ -28,6 +34,8 @@ export interface HudState {
   evading: boolean;
   mission?: MissionSnapshot;
   missionDist?: number;
+  heist?: HeistSnapshot | null;
+  heistDist?: number;
   event?: FreemodeEventState | null;
   eventDist?: number;
   interactPrompt?: string | null;
@@ -69,6 +77,16 @@ const TEMPLATE = /* html */ `
     <div class="hud-mission" data-el="mission">
       <div class="hud-mission-title" data-el="mission-title">Phi vụ</div>
       <div class="hud-mission-meta" data-el="mission-meta">0s</div>
+    </div>
+    <div class="hud-heist" data-el="heist">
+      <div class="hud-heist-head">
+        <span class="hud-heist-title" data-el="heist-title">ĐẠI PHI VỤ</span>
+        <span class="hud-heist-timer" data-el="heist-timer">0s</span>
+      </div>
+      <div class="hud-heist-stage" data-el="heist-stage">Khoan két</div>
+      <div class="hud-heist-bar"><div class="hud-heist-fill" data-el="heist-progress"></div></div>
+      <div class="hud-heist-bar hud-heist-heat"><div class="hud-heist-heat-fill" data-el="heist-heat"></div></div>
+      <div class="hud-heist-meta" data-el="heist-meta"></div>
     </div>
     <div class="hud-event" data-el="event-banner">
       <div class="hud-event-head">
@@ -158,6 +176,13 @@ export class Hud {
   private readonly missionBox: HTMLElement;
   private readonly missionTitle: HTMLElement;
   private readonly missionMeta: HTMLElement;
+  private readonly heistBox: HTMLElement;
+  private readonly heistTitle: HTMLElement;
+  private readonly heistTimer: HTMLElement;
+  private readonly heistStage: HTMLElement;
+  private readonly heistProgress: HTMLElement;
+  private readonly heistHeat: HTMLElement;
+  private readonly heistMeta: HTMLElement;
   private readonly eventBox: HTMLElement;
   private readonly eventTitle: HTMLElement;
   private readonly eventTimer: HTMLElement;
@@ -222,6 +247,13 @@ export class Hud {
     this.missionBox = el(hud, 'mission');
     this.missionTitle = el(hud, 'mission-title');
     this.missionMeta = el(hud, 'mission-meta');
+    this.heistBox = el(hud, 'heist');
+    this.heistTitle = el(hud, 'heist-title');
+    this.heistTimer = el(hud, 'heist-timer');
+    this.heistStage = el(hud, 'heist-stage');
+    this.heistProgress = el(hud, 'heist-progress');
+    this.heistHeat = el(hud, 'heist-heat');
+    this.heistMeta = el(hud, 'heist-meta');
     this.eventBox = el(hud, 'event-banner');
     this.eventTitle = el(hud, 'event-title');
     this.eventTimer = el(hud, 'event-timer');
@@ -346,6 +378,41 @@ export class Hud {
       this.missionMeta.textContent = `Còn ${Math.ceil(state.mission.timeLeft)}s${distText}`;
     } else {
       this.missionBox.classList.remove('visible');
+    }
+
+    if (state.heist) {
+      const heist = state.heist;
+      const stageLabel =
+        heist.stage === 'drill' ? 'KHOAN KÉT' : heist.stage === 'loot' ? 'HỐT TIỀN' : 'TẨU THOÁT';
+      this.heistBox.classList.add('visible');
+      this.heistBox.dataset.stage = heist.stage;
+      this.heistBox.classList.toggle('overheated', heist.overheat > 0);
+      this.heistTitle.textContent = `ĐẠI PHI VỤ · ${stageLabel}`;
+      const alarmText = heist.alarm ? ' · BÁO ĐỘNG' : '';
+      this.heistStage.textContent =
+        heist.overheat > 0
+          ? `Máy khoan quá nhiệt! Chờ ${heist.overheat.toFixed(1)}s`
+          : heist.stage === 'drill'
+            ? `Tiến độ khoan${alarmText}`
+            : heist.stage === 'loot'
+              ? `Nhặt túi tiền${alarmText}`
+              : `Giao tiền tại điểm hẹn${alarmText}`;
+      this.heistTimer.textContent =
+        heist.stage === 'drill'
+          ? `${Math.round(heist.progress * 100)}%`
+          : `Còn ${Math.ceil(heist.timeLeft)}s`;
+      const progressPct = heist.stage === 'drill' ? heist.progress * 100 : 100;
+      this.heistProgress.style.width = `${Math.max(0, Math.min(100, progressPct))}%`;
+      const heat = Math.max(0, Math.min(1, heist.heat));
+      this.heistHeat.style.width = `${heat * 100}%`;
+      this.heistHeat.classList.toggle('hot', heat >= 0.6);
+      const distText =
+        state.heistDist !== undefined ? ` · ${Math.round(state.heistDist)} m` : '';
+      this.heistMeta.textContent = `Túi ${heist.bags}/${HEISTS.maxBagsPerPlayer} · $${Math.round(
+        heist.bagValue,
+      ).toLocaleString('vi-VN')} · ${heist.participants} người${distText}`;
+    } else {
+      this.heistBox.classList.remove('visible');
     }
 
     if (state.event) {

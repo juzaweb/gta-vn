@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NEON_COLORS } from '../shared/config';
 import {
+  isValidHeistSnapshot,
   parseClientMessage,
   sanitizeChat,
   sanitizeGangTag,
@@ -198,6 +199,48 @@ describe('gang and safehouse messages', () => {
     expect(sanitizeGangTag('TOOLONG')).toBeNull();
     expect(sanitizeGangTag('A-B')).toBeNull();
     expect(sanitizeGangTag(42)).toBeNull();
+  });
+});
+
+describe('heist snapshot validation', () => {
+  const valid = {
+    stage: 'escape',
+    timeLeft: 120.5,
+    objective: 'deliver',
+    x: 10,
+    z: -20,
+    bankX: 10,
+    bankZ: -60,
+    progress: 1,
+    heat: 0.4,
+    overheat: 0,
+    alarm: true,
+    bags: 2,
+    bagValue: 640,
+    participants: 3,
+    drop: { x: 4, z: 8 },
+  };
+
+  it('accepts a well-formed snapshot', () => {
+    expect(isValidHeistSnapshot(valid)).toBe(true);
+    const withoutDrop: Record<string, unknown> = { ...valid };
+    delete withoutDrop.drop;
+    expect(isValidHeistSnapshot(withoutDrop)).toBe(true);
+  });
+
+  it('rejects malformed heist snapshots', () => {
+    expect(isValidHeistSnapshot(null)).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, stage: 'done' })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, objective: 'flee' })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, timeLeft: -1 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, progress: 1.4 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, heat: -0.2 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, overheat: -1 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, alarm: 'yes' })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, bags: 1.5 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, bagValue: -5 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, participants: 0 })).toBe(false);
+    expect(isValidHeistSnapshot({ ...valid, drop: { x: 1 } })).toBe(false);
   });
 });
 

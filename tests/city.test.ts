@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity, getCity, isPositionFree } from '../shared/city';
-import { SAFEHOUSE_CONFIG } from '../shared/config';
+import { HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 
 describe('city generator', () => {
@@ -121,5 +121,31 @@ describe('city generator', () => {
     const layout = generateCity(1337);
     const ids = layout.pois.map((poi) => poi.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('places two banks and two fences clear of colliders', () => {
+    for (const seed of [1337, 4242, 99]) {
+      const layout = generateCity(seed);
+      const banks = layout.pois.filter((poi) => poi.kind === 'bank');
+      const fences = layout.pois.filter((poi) => poi.kind === 'fence');
+      expect(banks).toHaveLength(2);
+      expect(fences).toHaveLength(2);
+
+      for (const poi of [...banks, ...fences]) {
+        expect(poi.radius).toBe(poi.kind === 'bank' ? HEISTS.bankRadius : HEISTS.fenceRadius);
+        expect(isPositionFree(layout, poi.x, poi.z, 0.5)).toBe(true);
+        expect(Math.abs(poi.x)).toBeLessThan(layout.size / 2);
+        expect(Math.abs(poi.z)).toBeLessThan(layout.size / 2);
+      }
+
+      const ids = layout.pois.map((poi) => poi.id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      for (const bank of banks) {
+        for (const fence of fences) {
+          expect(Math.hypot(bank.x - fence.x, bank.z - fence.z)).toBeGreaterThanOrEqual(24);
+        }
+      }
+    }
   });
 });

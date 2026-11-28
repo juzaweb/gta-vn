@@ -202,6 +202,9 @@ export class GameAudio {
   private turboGain: GainNode | null = null;
   private turboSource: AudioBufferSourceNode | null = null;
   private turboFilter: BiquadFilterNode | null = null;
+  private drillGain: GainNode | null = null;
+  private drillSource: AudioBufferSourceNode | null = null;
+  private drillFilter: BiquadFilterNode | null = null;
   private enabled = true;
   private radioEngine: CarRadioEngine | null = null;
   private radioChannel = 0;
@@ -290,6 +293,23 @@ export class GameAudio {
     this.turboSource = turboSource;
     this.turboFilter = turboFilter;
     this.turboGain = turboGain;
+
+    const drillSource = ctx.createBufferSource();
+    drillSource.buffer = buffer;
+    drillSource.loop = true;
+    const drillFilter = ctx.createBiquadFilter();
+    drillFilter.type = 'bandpass';
+    drillFilter.frequency.value = 260;
+    drillFilter.Q.value = 3.4;
+    const drillGain = ctx.createGain();
+    drillGain.gain.value = 0;
+    drillSource.connect(drillFilter);
+    drillFilter.connect(drillGain);
+    drillGain.connect(master);
+    drillSource.start();
+    this.drillSource = drillSource;
+    this.drillFilter = drillFilter;
+    this.drillGain = drillGain;
 
     this.radioEngine = new CarRadioEngine(ctx, master, buffer);
     this.radioEngine.setChannel(this.radioChannel);
@@ -497,6 +517,23 @@ export class GameAudio {
     }
   }
 
+  /** Looping drill motor whose pitch rises with vault progress. */
+  drill(active: boolean, progressRatio = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.drillGain || !this.drillFilter) return;
+    const now = ctx.currentTime;
+    const ratio = Math.min(1, Math.max(0, progressRatio));
+    const target = active && this.enabled ? 0.08 + ratio * 0.06 : 0;
+    this.drillGain.gain.setTargetAtTime(target, now, 0.06);
+    if (active) {
+      this.drillFilter.frequency.setTargetAtTime(210 + ratio * 300, now, 0.1);
+    }
+  }
+
+  heistPickup(): void {
+    this.tone(520, 820, 0.07, 0.12, 'triangle');
+  }
+
   thunder(): void {
     if (!this.ctx || !this.master) return;
     this.noiseBurst(2.2, 120, 0.6, 0.55, 'lowpass');
@@ -517,7 +554,7 @@ export class GameAudio {
     this.radioEngine = null;
     this.engineOsc?.stop();
     this.sirenOsc?.stop();
-    for (const source of [this.rainSource, this.turboSource]) {
+    for (const source of [this.rainSource, this.turboSource, this.drillSource]) {
       try {
         source?.stop();
       } catch {
@@ -539,5 +576,8 @@ export class GameAudio {
     this.turboGain = null;
     this.turboSource = null;
     this.turboFilter = null;
+    this.drillGain = null;
+    this.drillSource = null;
+    this.drillFilter = null;
   }
 }

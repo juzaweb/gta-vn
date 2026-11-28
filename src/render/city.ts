@@ -383,6 +383,8 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   robbery: 0xf0b429,
   delivery: 0xff7b00,
   safehouse: 0x4bd488,
+  bank: 0xf5c518,
+  fence: 0xc084fc,
 };
 
 function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
@@ -435,6 +437,8 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
         const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
         topBar.position.set(0, 3.85, 0);
         group.add(leftPost, rightPost, topBar);
+      } else if (poi.kind === 'bank') {
+        addBankFacade(poi, color, group);
       } else {
         const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
         const signMat = new THREE.MeshStandardMaterial({
@@ -452,6 +456,33 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
 
     scene.add(group);
   }
+}
+
+/** A compact bank branch with a lit sign and a vault door behind the counter. */
+function addBankFacade(poi: PoiPoint, color: number, group: THREE.Group): void {
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x39404c, roughness: 0.78 });
+  const signMat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.85,
+  });
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x14181f, roughness: 0.6 });
+
+  const width = 7.2;
+  const depth = 4.6;
+  const height = 4.6;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), wallMat);
+  body.position.set(0, height / 2, -depth / 2 - poi.radius + 1.4);
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(width * 0.82, 0.72, 0.26), signMat);
+  sign.position.set(body.position.x, height * 0.8, body.position.z + depth / 2 + 0.16);
+
+  const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.5, 0.24), doorMat);
+  door.position.set(body.position.x, 1.25, body.position.z + depth / 2 + 0.14);
+
+  group.add(body, sign, door);
 }
 
 /** A small apartment block with a lit doorway, a garage and a house sign. */

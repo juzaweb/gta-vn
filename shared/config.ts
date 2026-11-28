@@ -497,6 +497,36 @@ export const FREEMODE_EVENTS = {
   },
 } as const;
 
+export const HEISTS = {
+  bankRadius: 5,
+  vaultRadius: 2.5,
+  drillProgressSec: 30,
+  drillHeatPerSec: 42,
+  drillCoolPerSec: 34,
+  overheatLockSec: 5,
+  alarmAtProgress: 0.35,
+  alarmStars: 3,
+  vaultStars: 4,
+  lootWindowSec: 30,
+  lootBagMin: 250,
+  lootBagMax: 400,
+  maxBagsPerPlayer: 3,
+  bagSlowFactor: 0.8,
+  escapeDurationSec: 240,
+  fenceRadius: 5,
+  dropPickupRadius: 3,
+  dropLifetimeSec: 60,
+  cooldownSec: 300,
+  maxParticipants: 4,
+  joinRadius: 25,
+  completionBonus: 200,
+} as const;
+
+/** Chat command that removes the sender from their active bank heist. */
+export const HEIST_CHAT_COMMAND = {
+  cancel: '/huyheist',
+} as const;
+
 export type WeatherKind = 'clear' | 'rain' | 'fog';
 
 export const WEATHER_KINDS: readonly WeatherKind[] = ['clear', 'rain', 'fog'];

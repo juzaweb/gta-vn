@@ -1002,6 +1002,95 @@ body {
   margin-top: 2px;
 }
 
+.hud-heist {
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 290px;
+  max-width: min(480px, 72vw);
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: rgba(10, 14, 20, 0.86);
+  border: 1px solid rgba(245, 197, 24, 0.55);
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hud-heist.visible {
+  display: flex;
+}
+
+.hud-heist[data-stage='escape'] {
+  border-color: rgba(192, 132, 252, 0.62);
+}
+
+.hud-heist.overheated {
+  border-color: rgba(239, 106, 82, 0.8);
+}
+
+.hud-heist-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.hud-heist-title {
+  color: #f5c518;
+}
+
+.hud-heist-timer {
+  color: #56d98a;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-heist-stage {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffd166;
+}
+
+.hud-heist-bar {
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.hud-heist-fill {
+  height: 100%;
+  width: 0;
+  background: #f5c518;
+  transition: width 0.15s linear;
+}
+
+.hud-heist-heat {
+  height: 5px;
+}
+
+.hud-heist-heat-fill {
+  height: 100%;
+  width: 0;
+  background: #56d98a;
+  transition: width 0.15s linear;
+}
+
+.hud-heist-heat-fill.hot {
+  background: #ff7b3a;
+}
+
+.hud-heist-meta {
+  font-size: 11.5px;
+  color: #cdd7e3;
+}
+
 .hud-interact {
   position: absolute;
   left: 50%;
