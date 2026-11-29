@@ -79,6 +79,9 @@ describe('game room', () => {
     if (messages[0].t === 'welcome') {
       expect(messages[0].id).toBe(player.id);
       expect(messages[0].profile.name).toBe('Tester');
+      expect(messages[0].cfg.terrainVersion).toBe(room.terrain.version);
+      expect(messages[0].cfg.terrainRes).toBe(room.terrain.res);
+      expect(messages[0].spawn.y).toBeCloseTo(player.move.y, 2);
     }
     store.close();
   });

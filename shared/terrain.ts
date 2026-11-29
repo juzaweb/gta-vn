@@ -342,3 +342,18 @@ export function generateTerrain(seed: number = DEFAULT_TERRAIN_SEED): TerrainDat
 
   return terrain;
 }
+
+const terrainCache = new Map<string, TerrainData>();
+
+/**
+ * Shared asteroid field for a seed. Generation costs ~130 ms, so the server and
+ * the client build it once and reuse the same object for the whole session.
+ */
+export function getTerrain(seed: number = DEFAULT_TERRAIN_SEED): TerrainData {
+  const key = `${seed}`;
+  const cached = terrainCache.get(key);
+  if (cached) return cached;
+  const terrain = generateTerrain(seed);
+  terrainCache.set(key, terrain);
+  return terrain;
+}

@@ -1,14 +1,14 @@
 import { PARACHUTE, PLAYER } from '../config';
 import {
+  clamp,
   forwardX,
   forwardZ,
   moveTowards,
-  pointInsideAabb,
-  resolveCircle,
+  resolveCircleV,
   rightX,
   rightZ,
 } from '../math';
-import type { Aabb } from '../math';
+import type { StepWorld } from './world';
 
 export interface PlayerMoveState {
   x: number;
@@ -44,10 +44,15 @@ export interface PlayerStepResult {
   parachuteDeployed: boolean;
 }
 
-export function createPlayerState(x: number, z: number, yaw = 0): PlayerMoveState {
+/** Tallest ledge the feet snap onto without jumping. */
+const STEP_UP = 0.35;
+/** A single step never simulates more than this, so a laggy input cannot skip a cliff. */
+const MAX_STEP_DT = 0.05;
+
+export function createPlayerState(x: number, z: number, yaw = 0, y = 0): PlayerMoveState {
   return {
     x,
-    y: 0,
+    y,
     z,
     vx: 0,
     vy: 0,
@@ -56,33 +61,63 @@ export function createPlayerState(x: number, z: number, yaw = 0): PlayerMoveStat
     pitch: 0,
     onGround: true,
     parachuting: false,
-    fallPeakY: 0,
+    fallPeakY: y,
   };
 }
 
-/** Highest roof under the player's footprint that is not above their feet. */
-function supportHeight(colliders: readonly Aabb[], x: number, z: number, feetY: number): number {
-  let height = 0;
-  for (const box of colliders) {
-    if (box.maxY > feetY + 0.35) continue;
-    if (!pointInsideAabb(x, z, box, 0)) continue;
-    if (box.maxY > height) height = box.maxY;
+/**
+ * Highest support under the player's footprint: the terrain, or any roof whose
+ * top is no higher than `feetY + STEP_UP`. The circle radius is included so a
+ * 0.30 m stair is stepped onto as soon as the feet touch it, while standing
+ * inside a tunnel still reports the tunnel floor, never the roof overhead.
+ */
+function supportHeight(world: StepWorld, x: number, z: number, feetY: number): number {
+  let height = world.ground(x, z);
+  const r = PLAYER.radius;
+  const boxes = world.grid.query(x, z, r);
+  for (const box of boxes) {
+    if (box.maxY > feetY + STEP_UP) continue;
+    if (box.maxY <= height) continue;
+    const closestX = clamp(x, box.minX, box.maxX);
+    const closestZ = clamp(z, box.minZ, box.maxZ);
+    const dx = x - closestX;
+    const dz = z - closestZ;
+    if (dx * dx + dz * dz > r * r) continue;
+    height = box.maxY;
   }
   return height;
 }
 
-function moveAxis(
-  state: PlayerMoveState,
-  colliders: readonly Aabb[],
-  dx: number,
-  dz: number,
-): boolean {
+/**
+ * Moves one axis. A ledge taller than `STEP_UP` rejects the move instead of
+ * teleporting the player onto it, then the circle is pushed out of every box
+ * that spans the body height.
+ */
+function moveAxis(state: PlayerMoveState, world: StepWorld, dx: number, dz: number): boolean {
   const px = state.x;
   const pz = state.z;
   state.x += dx;
   state.z += dz;
+  const stepY = supportHeight(world, state.x, state.z, state.y);
+  if (stepY - state.y > STEP_UP) {
+    state.x = px;
+    state.z = pz;
+    return false;
+  }
+  if (state.onGround && stepY > state.y) {
+    state.y = stepY;
+    state.vy = 0;
+  }
   const probe = { x: state.x, z: state.z };
-  const hit = resolveCircle(probe, PLAYER.radius, colliders, 2, state.y);
+  const boxes = world.grid.query(state.x, state.z, PLAYER.radius);
+  const hit = resolveCircleV(
+    probe,
+    PLAYER.radius,
+    boxes,
+    2,
+    state.y,
+    state.y + PLAYER.height,
+  );
   if (hit) {
     state.x = px;
     state.z = pz;
@@ -112,9 +147,9 @@ export function fallDamageFor(height: number): number {
 export function stepPlayer(
   state: PlayerMoveState,
   input: FootInput,
-  colliders: readonly Aabb[],
+  world: StepWorld,
 ): PlayerStepResult {
-  const dt = input.dt;
+  const dt = Math.min(input.dt, MAX_STEP_DT);
   state.yaw = input.yaw;
   state.pitch = input.pitch;
 
@@ -172,7 +207,7 @@ export function stepPlayer(
   state.y += state.vy * dt;
   if (state.y > state.fallPeakY) state.fallPeakY = state.y;
 
-  const groundY = supportHeight(colliders, state.x, state.z, Math.max(previousY, 0));
+  const groundY = supportHeight(world, state.x, state.z, Math.max(previousY, 0));
   let landed = false;
   if (state.y <= groundY) {
     state.y = groundY;
@@ -187,10 +222,21 @@ export function stepPlayer(
   const steps = Math.min(4, Math.max(1, Math.ceil((planarSpeed * dt) / 0.3)));
   const sdt = dt / steps;
   for (let i = 0; i < steps; i++) {
-    const movedX = moveAxis(state, colliders, state.vx * sdt, 0);
+    const movedX = moveAxis(state, world, state.vx * sdt, 0);
     if (!movedX) state.vx = 0;
-    const movedZ = moveAxis(state, colliders, 0, state.vz * sdt);
+    const movedZ = moveAxis(state, world, 0, state.vz * sdt);
     if (!movedZ) state.vz = 0;
+  }
+
+  // Step-down snap: walking downhill must stick to the surface instead of
+  // spending most ticks in free fall and bouncing.
+  if (state.onGround) {
+    const support = supportHeight(world, state.x, state.z, state.y);
+    if (state.y - support <= STEP_UP) {
+      state.y = support;
+      state.vy = 0;
+      state.onGround = true;
+    }
   }
 
   let fallDamage = 0;

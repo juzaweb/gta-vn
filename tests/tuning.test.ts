@@ -16,8 +16,10 @@ import {
   tickNitro,
   tuningMultipliers,
 } from '../shared/sim/vehicle';
+import { flatWorld } from './support/world';
 
 const DT = 1 / 30;
+const FLAT = flatWorld();
 
 function drive(
   type: 'sedan' | 'sport' | 'truck' | 'police',
@@ -26,7 +28,7 @@ function drive(
 ) {
   const car = createCarState(0, 0, 0);
   for (let i = 0; i < steps; i++) {
-    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, type, [], tuning);
+    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, type, FLAT, tuning);
   }
   return car;
 }
@@ -71,7 +73,7 @@ describe('stepVehicle with tuning', () => {
     const ceiling = VEHICLES.sedan.maxSpeed * NITRO.speedMultiplier;
     const car = createCarState(0, 0, 0);
     car.speed = ceiling + 8;
-    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', [], {
+    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', FLAT, {
       engineLevel: 0,
       nitroActive: true,
     });
@@ -81,7 +83,7 @@ describe('stepVehicle with tuning', () => {
   it('keeps momentum instead of snapping back when nitro cuts out', () => {
     const car = createCarState(0, 0, 0);
     car.speed = VEHICLES.sedan.maxSpeed * NITRO.speedMultiplier;
-    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', [], {
+    stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', FLAT, {
       engineLevel: 0,
       nitroActive: false,
     });
@@ -99,13 +101,14 @@ describe('stepVehicle with tuning', () => {
       maxZ: -136,
     };
     let collided = false;
+    const world = flatWorld([wall]);
     for (let i = 0; i < 900; i++) {
       collided =
         stepVehicle(
           car,
           { throttle: 1, steer: 0, handbrake: false, dt: DT },
           'sport',
-          [wall],
+          world,
           { engineLevel: 3, nitroActive: true },
         ) || collided;
     }

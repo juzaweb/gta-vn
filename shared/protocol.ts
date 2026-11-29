@@ -447,9 +447,13 @@ export interface WelcomeMessage {
     worldSeed: number;
     worldSize: number;
     worldVersion: string;
+    /** Terrain signature, so the client regenerates the same asteroid. */
+    terrainVersion: string;
+    /** Heightfield resolution in metres, the client must match. */
+    terrainRes: number;
   };
   profile: { name: string; money: number; skin: number; chips?: number };
-  spawn: { x: number; z: number; yaw: number };
+  spawn: { x: number; y: number; z: number; yaw: number };
   worldTime: number;
   weather: WeatherKind;
   roster: RosterEntry[];

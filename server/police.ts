@@ -16,6 +16,7 @@ import type { ShotTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
+import type { StepWorld } from '../shared/sim/world';
 import type { ServerPlayer, ServerVehicle } from './room';
 
 export interface ServerCop {
@@ -34,6 +35,7 @@ export interface ServerCop {
 
 export interface PoliceRoomBridge {
   city: CityLayout;
+  world: StepWorld;
   players: Map<number, ServerPlayer>;
   vehicles: Map<number, ServerVehicle>;
   events: GameEvent[];
@@ -434,7 +436,7 @@ export class PoliceManager {
       vehicle.car,
       { throttle, steer, handbrake: false, dt },
       vehicle.type,
-      room.city.colliders,
+      room.world,
     );
 
     cop.move.x = vehicle.car.x;
@@ -484,7 +486,7 @@ export class PoliceManager {
     stepPlayer(
       cop.move,
       { forward, strafe, jump: false, sprint, dt, yaw, pitch: 0 },
-      room.city.colliders,
+      room.world,
     );
 
     if (los && dist <= 38 && now >= cop.nextFire) {

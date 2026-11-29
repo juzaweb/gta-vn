@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity, getCity, isPositionFree } from '../shared/city';
-import { BOUNTY, CASINO, HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
+import { BOUNTY, CASINO, HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 
 describe('city generator', () => {
@@ -44,10 +44,32 @@ describe('city generator', () => {
     }
   });
 
+  it('no longer fences the map with four boundary walls', () => {
+    for (const seed of [1337, 4242, 99]) {
+      const layout = generateCity(seed);
+      // The asteroid coast replaced the AABB walls, so every collider is a
+      // building footprint now.
+      expect(layout.colliders).toHaveLength(layout.buildings.length);
+      const outer = layout.size / 2 + 12;
+      for (const box of layout.colliders) {
+        expect(Math.abs(box.minX)).toBeLessThan(outer);
+        expect(Math.abs(box.maxX)).toBeLessThan(outer);
+        expect(Math.abs(box.minZ)).toBeLessThan(outer);
+        expect(Math.abs(box.maxZ)).toBeLessThan(outer);
+      }
+    }
+  });
+
+  it('exposes spawn and POI ground height for the vertical sim', () => {
+    const layout = generateCity();
+    expect(layout.spawns.every((spawn) => spawn.y === 0)).toBe(true);
+    expect(layout.pois.every((poi) => poi.y === 0)).toBe(true);
+  });
+
   it('keeps parked cars on the road and out of buildings', () => {
     const layout = generateCity();
     expect(layout.parking.length).toBeGreaterThan(0);
-    expect(layout.parking.length).toBeLessThanOrEqual(48);
+    expect(layout.parking.length).toBeLessThanOrEqual(MAX_VEHICLES);
     for (const spot of layout.parking) {
       const insideBuilding = layout.buildings.some((building) =>
         pointInsideAabb(spot.x, spot.z, {

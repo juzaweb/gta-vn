@@ -1,7 +1,7 @@
 import { ENGINE_MULTIPLIERS, MAX_ENGINE_LEVEL, NITRO, VEHICLES } from '../config';
 import type { VehicleType } from '../config';
-import { clamp, damp, forwardX, forwardZ, resolveCircle, wrapAngle } from '../math';
-import type { Aabb } from '../math';
+import { clamp, damp, forwardX, forwardZ, resolveCircleV, wrapAngle } from '../math';
+import type { StepWorld } from './world';
 
 export interface CarState {
   x: number;
@@ -87,7 +87,7 @@ export function stepVehicle(
   state: CarState,
   input: CarInput,
   type: VehicleType,
-  colliders: readonly Aabb[],
+  world: StepWorld,
   tuning?: VehicleTuning,
 ): boolean {
   const spec = VEHICLES[type];
@@ -138,7 +138,8 @@ export function stepVehicle(
     state.x += fx * step;
     state.z += fz * step;
     const probe = { x: state.x, z: state.z };
-    if (resolveCircle(probe, spec.radius, colliders)) {
+    const boxes = world.grid.query(state.x, state.z, spec.radius);
+    if (resolveCircleV(probe, spec.radius, boxes, 2, 0, spec.height)) {
       collided = true;
       state.x = probe.x;
       state.z = probe.z;

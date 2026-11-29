@@ -40,8 +40,10 @@ import {
 } from '../shared/config';
 import type { TuningItem, VehicleType, WeatherKind } from '../shared/config';
 import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
-import type { CityLayout, PoiKind, PoiPoint } from '../shared/city';
+import type { CityLayout, PoiKind, PoiPoint, SpawnPoint } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
+import { TERRAIN_M, getTerrain } from '../shared/terrain';
+import type { TerrainData } from '../shared/terrain';
 import type {
   CasinoMessage,
   ChatMessage,
@@ -93,6 +95,8 @@ import type { PlayerMoveState } from '../shared/sim/player';
 import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, createVehicleTuning, stepVehicle, tickNitro } from '../shared/sim/vehicle';
 import type { CarState, VehicleTuningState } from '../shared/sim/vehicle';
+import { createStepWorld } from '../shared/sim/world';
+import type { StepWorld } from '../shared/sim/world';
 import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../shared/worldTime';
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { BountyManager } from './bounties';
@@ -156,6 +160,8 @@ export interface ServerPlayer {
   /** Safehouse poi id chosen as respawn point, null when nothing is owned. */
   spawnSafehouse: number | null;
   safehouseCooldownUntil: number;
+  /** The falling-into-the-void warning was already shown for this life. */
+  voidWarned: boolean;
   /** Lifetime reputation points, mirrored from the progression manager. */
   rp: number;
   /** Level derived from `rp`, `1..PROGRESSION.maxLevel`. */
@@ -196,6 +202,9 @@ function r4(value: number): number {
 
 export class GameRoom {
   readonly city: CityLayout;
+  readonly terrain: TerrainData;
+  /** Terrain + bucketed static colliders, shared by every deterministic step. */
+  readonly world: StepWorld;
   readonly players = new Map<number, ServerPlayer>();
   readonly vehicles = new Map<number, ServerVehicle>();
   readonly police = new PoliceManager();
@@ -242,6 +251,8 @@ export class GameRoom {
     this.lastTickAt = now();
     this.weatherUntil = this.lastTickAt + weatherDuration(random);
     this.city = getCity();
+    this.terrain = getTerrain();
+    this.world = createStepWorld(this.terrain, this.city.colliders);
     this.progression = new ProgressionManager(profiles);
     this.loadGangs();
     this.loadSafehouses();
@@ -329,7 +340,7 @@ export class GameRoom {
       money: profile.money,
       chips: profile.chips,
       conn,
-      move: createPlayerState(x, z, yaw),
+      move: createPlayerState(x, z, yaw, this.world.ground(x, z)),
       hp: PLAYER.maxHealth,
       armor: profile.armor,
       dead: false,
@@ -360,6 +371,7 @@ export class GameRoom {
       gangLeader: false,
       spawnSafehouse: null,
       safehouseCooldownUntil: 0,
+      voidWarned: false,
       rp: 0,
       level: 1,
     };
@@ -1042,7 +1054,7 @@ export class GameRoom {
         car.car,
         { throttle: msg.throttle, steer: msg.steer, handbrake: msg.handbrake, dt: msg.dt },
         car.type,
-        this.city.colliders,
+        this.world,
         { engineLevel: car.tuning.engineLevel, nitroActive: player.boosting },
       );
       if (collided && preSpeed > VEHICLE_DAMAGE.crashMinSpeed) {
@@ -1080,7 +1092,7 @@ export class GameRoom {
         yaw: msg.yaw,
         pitch: msg.pitch,
       },
-      this.city.colliders,
+      this.world,
     );
     if (result.parachuteDeployed) {
       this.notify(player.id, 'Đã bung dù — dùng WASD để lượn.', 'ok');
@@ -1122,7 +1134,7 @@ export class GameRoom {
         dt: msg.dt,
       },
       heli.type,
-      this.city.colliders,
+      this.world,
     );
     heli.car.x = state.x;
     heli.car.z = state.z;
@@ -1450,7 +1462,7 @@ export class GameRoom {
 
   private tickGrenades(dt: number): void {
     for (const [id, grenade] of this.grenades) {
-      const result = stepGrenade(grenade, dt, this.city.colliders);
+      const result = stepGrenade(grenade, dt, this.world);
       if (!result.exploded) continue;
       this.grenades.delete(id);
       this.explodeGrenade(grenade);
@@ -2097,6 +2109,16 @@ export class GameRoom {
         if (now >= player.respawnAt) this.respawn(player);
         continue;
       }
+      if (player.move.y < TERRAIN_M.voidFloor + 5) {
+        // No recovery in mid-air: the void claims the body, then the usual death
+        // flow respawns the player on solid ground.
+        this.killPlayer(-player.id, player, 0);
+        continue;
+      }
+      if (!player.voidWarned && player.move.y < TERRAIN_M.voidFloor + 40) {
+        player.voidWarned = true;
+        this.notify(player.id, 'Cảnh báo: bạn đang rơi vào vũ trụ!', 'bad');
+      }
       tickWeapon(player.loadout, now);
       if (player.vehicleId !== null) {
         const car = this.vehicles.get(player.vehicleId);
@@ -2308,7 +2330,7 @@ export class GameRoom {
     const state = vehicle.heli;
     if (!state) return;
     if (vehicle.driverId !== null) return;
-    if (state.y <= 0) return;
+    if (state.y <= this.world.ground(state.x, state.z)) return;
 
     // Sink slowly at first so a near-ground airframe just settles, then fall.
     for (let i = 0; i < 4; i++) {
@@ -2316,7 +2338,7 @@ export class GameRoom {
         state,
         { throttle: 0, steer: 0, lift: -1, dt: dt / 4 },
         vehicle.type,
-        this.city.colliders,
+        this.world,
       );
       vehicle.car.x = state.x;
       vehicle.car.z = state.z;
@@ -2329,7 +2351,7 @@ export class GameRoom {
         this.explodeVehicle(vehicle, null, now);
         return;
       }
-      if (state.y <= 0) break;
+      if (state.y <= this.world.ground(state.x, state.z)) break;
     }
   }
 
@@ -2514,26 +2536,32 @@ export class GameRoom {
     player.respawnAt = 0;
     player.loadout = createLoadout(player.loadout.unlocked);
     player.nextGrenadeAt = 0;
-    player.move = createPlayerState(spawn.x, spawn.z, spawn.yaw);
+    player.voidWarned = false;
+    player.move = createPlayerState(spawn.x, spawn.z, spawn.yaw, spawn.y);
     player.seat = -1;
     player.budget = 1;
     player.budgetAt = this.now();
-    this.events.push({ k: 'respawn', id: player.id, x: spawn.x, y: 0, z: spawn.z });
+    this.events.push({ k: 'respawn', id: player.id, x: spawn.x, y: spawn.y, z: spawn.z });
   }
 
   /** Owned safehouse door when one is selected, otherwise the next public spawn. */
-  private respawnPointFor(player: ServerPlayer): { x: number; z: number; yaw: number } {
+  private respawnPointFor(player: ServerPlayer): { x: number; z: number; y: number; yaw: number } {
     if (player.spawnSafehouse !== null) {
       const poi = this.safehousePoi(player.spawnSafehouse);
       const house = this.safehouses.get(player.spawnSafehouse);
       if (poi && house && this.canUseSafehouse(player, house) && poi.spawnPos) {
         this.restoreGarageVehicle(player, poi, house);
-        return { x: poi.spawnPos.x, z: poi.spawnPos.z, yaw: poi.yaw };
+        return {
+          x: poi.spawnPos.x,
+          z: poi.spawnPos.z,
+          y: this.world.ground(poi.spawnPos.x, poi.spawnPos.z),
+          yaw: poi.yaw,
+        };
       }
       player.spawnSafehouse = null;
     }
     const spawn = this.nextSpawn();
-    return { x: spawn.x, z: spawn.z, yaw: player.move.yaw };
+    return { x: spawn.x, z: spawn.z, y: spawn.y, yaw: player.move.yaw };
   }
 
   welcomeFor(player: ServerPlayer): WelcomeMessage {
@@ -2565,9 +2593,16 @@ export class GameRoom {
         worldSeed: this.city.seed,
         worldSize: this.city.size,
         worldVersion: this.city.version,
+        terrainVersion: this.terrain.version,
+        terrainRes: this.terrain.res,
       },
       profile: { name: player.name, money: player.money, skin: player.skin, chips: player.chips },
-      spawn: { x: r2(player.move.x), z: r2(player.move.z), yaw: player.move.yaw },
+      spawn: {
+        x: r2(player.move.x),
+        y: r2(player.move.y),
+        z: r2(player.move.z),
+        yaw: player.move.yaw,
+      },
       worldTime: r4(this.worldTime),
       weather: this.weather,
       roster,
@@ -2770,7 +2805,7 @@ export class GameRoom {
     player.seat = -1;
   }
 
-  private nextSpawn(): { x: number; z: number } {
+  private nextSpawn(): SpawnPoint {
     const spawns = this.city.spawns;
     for (let attempt = 0; attempt < spawns.length * 2; attempt++) {
       const spawn = spawns[this.spawnCursor % spawns.length];

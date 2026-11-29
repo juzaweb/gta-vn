@@ -12,6 +12,7 @@ import type { CivilianRow, GameEvent } from '../shared/protocol';
 import type { ShotTarget } from '../shared/sim/combat';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
+import type { StepWorld } from '../shared/sim/world';
 import type { ServerPlayer } from './room';
 
 export const CIVILIAN_ID_OFFSET = 10000;
@@ -34,6 +35,7 @@ export interface ServerCivilian {
 
 export interface CivilianRoomBridge {
   city: CityLayout;
+  world: StepWorld;
   players: Map<number, ServerPlayer>;
   events: GameEvent[];
   addWanted(player: ServerPlayer, minStars: number, increment: boolean): void;
@@ -104,7 +106,7 @@ export class CivilianManager {
               yaw: fleeYaw,
               pitch: 0,
             },
-            room.city.colliders,
+            room.world,
           );
           continue;
         }
@@ -134,7 +136,7 @@ export class CivilianManager {
           yaw: civ.walkYaw,
           pitch: 0,
         },
-        room.city.colliders,
+        room.world,
       );
     }
   }

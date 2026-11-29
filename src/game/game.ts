@@ -21,6 +21,9 @@ import {
 import type { VehicleType, WeatherKind } from '../../shared/config';
 import { angleLerp, damp } from '../../shared/math';
 import type { Aabb } from '../../shared/math';
+import { getTerrain } from '../../shared/terrain';
+import { createStepWorld } from '../../shared/sim/world';
+import type { StepWorld } from '../../shared/sim/world';
 import { rpProgress } from '../../shared/achievements';
 import {
   advanceWorldTime,
@@ -111,6 +114,8 @@ export class Game {
   private cityRender: CityRender | null = null;
   private pois: PoiPoint[] = [];
   private colliders: readonly Aabb[] = [];
+  /** Terrain + bucketed colliders, shared with the client predictor. */
+  private world: StepWorld = createStepWorld(getTerrain(), []);
   private minimap: MinimapRenderer | null = null;
   private avatar: Humanoid | null = null;
   private timeline = new SnapshotTimeline();
@@ -276,8 +281,8 @@ export class Game {
     this.safehouseStates = [];
     this.progression = null;
     this.selfSnapshot = null;
-    this.predictor.reset(welcome.spawn.x, welcome.spawn.z, welcome.spawn.yaw);
-    this.visual.set(welcome.spawn.x, 0, welcome.spawn.z);
+    this.predictor.reset(welcome.spawn.x, welcome.spawn.z, welcome.spawn.yaw, welcome.spawn.y);
+    this.visual.set(welcome.spawn.x, welcome.spawn.y, welcome.spawn.z);
     this.carYawVisual = welcome.spawn.yaw;
     this.camera.yaw = welcome.spawn.yaw;
     this.camera.pitch = -0.06;
@@ -299,7 +304,9 @@ export class Game {
 
   private buildWorld(welcome: WelcomeMessage): void {
     const city = getCity(welcome.cfg.worldSeed);
+    const terrain = getTerrain();
     this.colliders = city.colliders;
+    this.world = createStepWorld(terrain, city.colliders);
     this.pois = city.pois;
     this.cityRender = createCityRender(city, this.sceneBundle.scene);
     this.minimap = new MinimapRenderer(
@@ -315,6 +322,9 @@ export class Game {
 
     if (city.version !== welcome.cfg.worldVersion) {
       this.chat.addSystem('Cảnh báo: bản đồ client và server không khớp phiên bản.');
+    }
+    if (terrain.version !== welcome.cfg.terrainVersion) {
+      this.chat.addSystem('Cảnh báo: địa hình client và server không khớp phiên bản.');
     }
   }
 
@@ -343,7 +353,7 @@ export class Game {
       this.lastEventPhase = null;
       this.lastEventCheckpoint = -1;
     }
-    this.predictor.applyServer(snapshot.self, view.vehicles, this.colliders);
+    this.predictor.applyServer(snapshot.self, view.vehicles, this.world);
     this.bounties = snapshot.bounties ?? [];
     this.gangMates.clear();
     if (snapshot.gm) {
@@ -726,7 +736,7 @@ export class Game {
       bagSlow === 1
         ? message
         : { ...message, forward: forward * bagSlow, strafe: strafe * bagSlow };
-    this.predictor.step(prediction, this.colliders);
+    this.predictor.step(prediction, this.world);
     this.net.sendInput(message);
   }
 

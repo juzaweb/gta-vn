@@ -1,6 +1,5 @@
 import { isHeliType, VEHICLE_BY_INDEX, VEHICLE_TUNING_FLAG } from '../../shared/config';
 import type { VehicleType } from '../../shared/config';
-import type { Aabb } from '../../shared/math';
 import type { InputMessage, SelfSnapshot, VehicleRow } from '../../shared/protocol';
 import { createHeliState, stepHelicopter } from '../../shared/sim/helicopter';
 import type { HeliState } from '../../shared/sim/helicopter';
@@ -8,6 +7,7 @@ import { createPlayerState, stepPlayer } from '../../shared/sim/player';
 import type { PlayerMoveState } from '../../shared/sim/player';
 import { createCarState, stepVehicle, tickNitro } from '../../shared/sim/vehicle';
 import type { CarState } from '../../shared/sim/vehicle';
+import type { StepWorld } from '../../shared/sim/world';
 
 interface PendingStep {
   seq: number;
@@ -38,8 +38,8 @@ export class Predictor {
     this.state = createPlayerState(x, z, yaw);
   }
 
-  reset(x: number, z: number, yaw: number): void {
-    this.state = createPlayerState(x, z, yaw);
+  reset(x: number, z: number, yaw: number, y = 0): void {
+    this.state = createPlayerState(x, z, yaw, y);
     this.car = null;
     this.heli = null;
     this.carId = 0;
@@ -51,7 +51,7 @@ export class Predictor {
     this.boosting = false;
   }
 
-  step(message: InputMessage, colliders: readonly Aabb[]): void {
+  step(message: InputMessage, world: StepWorld): void {
     const mode: PendingStep['mode'] =
       this.seat > 0 ? 'locked' : this.heli ? 'heli' : this.car ? 'car' : 'foot';
     const pending: PendingStep = {
@@ -62,7 +62,7 @@ export class Predictor {
     };
     this.pending.push(pending);
     if (this.pending.length > 90) this.pending.shift();
-    this.applyStep(pending, colliders);
+    this.applyStep(pending, world);
   }
 
   private resolveBoost(message: InputMessage): boolean {
@@ -75,7 +75,7 @@ export class Predictor {
     );
   }
 
-  private applyStep(step: PendingStep, colliders: readonly Aabb[]): void {
+  private applyStep(step: PendingStep, world: StepWorld): void {
     const message = step.message;
     if (step.mode === 'locked') {
       // Passengers are driven by the server: position comes from snapshots only.
@@ -92,7 +92,7 @@ export class Predictor {
           dt: message.dt,
         },
         this.carType,
-        colliders,
+        world,
       );
       this.state.x = this.heli.x;
       this.state.y = this.heli.y;
@@ -101,7 +101,7 @@ export class Predictor {
       this.state.vx = 0;
       this.state.vz = 0;
       this.state.vy = 0;
-      this.state.onGround = this.heli.y <= 0.001;
+      this.state.onGround = this.heli.y <= world.ground(this.heli.x, this.heli.z) + 0.01;
       return;
     }
     if (step.mode === 'car') {
@@ -115,7 +115,7 @@ export class Predictor {
           dt: message.dt,
         },
         this.carType,
-        colliders,
+        world,
         { engineLevel: this.engineLevel, nitroActive: step.nitroActive },
       );
       if (this.hasNitro) {
@@ -147,14 +147,14 @@ export class Predictor {
         yaw: message.yaw,
         pitch: message.pitch,
       },
-      colliders,
+      world,
     );
   }
 
   applyServer(
     self: SelfSnapshot,
     vehicles: Map<number, VehicleRow>,
-    colliders: readonly Aabb[],
+    world: StepWorld,
   ): void {
     this.seat = self.seat;
     if (self.inVehicle !== 0) {
@@ -217,7 +217,7 @@ export class Predictor {
     this.state.fallPeakY = self.y;
 
     this.pending = this.pending.filter((step) => step.seq > self.seq);
-    for (const step of this.pending) this.applyStep(step, colliders);
+    for (const step of this.pending) this.applyStep(step, world);
 
     if (this.heli && this.seat <= 0) {
       this.state.x = this.heli.x;

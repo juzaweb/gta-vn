@@ -14,8 +14,10 @@ import {
   stepPlayer,
 } from '../shared/sim/player';
 import type { FootInput } from '../shared/sim/player';
+import { flatWorld } from './support/world';
 
 const DT = 1 / 20;
+const FLAT = flatWorld();
 
 function heliInput(overrides: Partial<HeliInput> = {}): HeliInput {
   return { throttle: 0, steer: 0, lift: 0, dt: DT, ...overrides };
@@ -37,7 +39,7 @@ function footInput(overrides: Partial<FootInput> = {}): FootInput {
 describe('helicopter flight', () => {
   it('takes off and climbs while the collective is up', () => {
     const heli = createHeliState(0, 0, 0);
-    for (let i = 0; i < 40; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', []);
+    for (let i = 0; i < 40; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', FLAT);
     expect(heli.y).toBeGreaterThan(5);
     expect(heli.vy).toBeGreaterThan(0);
     expect(heli.rotor).toBeGreaterThan(0.9);
@@ -45,19 +47,19 @@ describe('helicopter flight', () => {
 
   it('stays parked with a neutral collective on the pad', () => {
     const heli = createHeliState(0, 0, 0);
-    for (let i = 0; i < 30; i++) stepHelicopter(heli, heliInput(), 'heli', []);
+    for (let i = 0; i < 30; i++) stepHelicopter(heli, heliInput(), 'heli', FLAT);
     expect(heli.y).toBe(0);
     expect(heli.vy).toBe(0);
   });
 
   it('climbs, then settles back down and lands when the collective drops', () => {
     const heli = createHeliState(0, 0, 0);
-    for (let i = 0; i < 60; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', []);
+    for (let i = 0; i < 60; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', FLAT);
     expect(heli.y).toBeGreaterThan(8);
 
-    let result = stepHelicopter(heli, heliInput({ lift: -1 }), 'heli', []);
+    let result = stepHelicopter(heli, heliInput({ lift: -1 }), 'heli', FLAT);
     for (let i = 0; i < 200 && !result.grounded; i++) {
-      result = stepHelicopter(heli, heliInput({ lift: -1 }), 'heli', []);
+      result = stepHelicopter(heli, heliInput({ lift: -1 }), 'heli', FLAT);
     }
     expect(result.grounded).toBe(true);
     expect(heli.y).toBe(0);
@@ -66,19 +68,20 @@ describe('helicopter flight', () => {
 
   it('never climbs past the fly ceiling', () => {
     const heli = createHeliState(0, 0, 0);
-    for (let i = 0; i < 600; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', []);
+    for (let i = 0; i < 600; i++) stepHelicopter(heli, heliInput({ lift: 1 }), 'heli', FLAT);
     expect(heli.y).toBeLessThanOrEqual(HELI_PHYSICS.ceiling);
   });
 
   it('flies over a building once above its roof', () => {
     // A 20 m tower sits directly ahead of the airframe.
     const tower = makeAabb(0, -30, 12, 12, 20);
+    const world = flatWorld([tower]);
     const heli = createHeliState(0, 0, 0);
     heli.y = 26;
 
     let collided = false;
     for (let i = 0; i < 200; i++) {
-      const result = stepHelicopter(heli, heliInput({ throttle: 1, lift: 0.2 }), 'heli', [tower]);
+      const result = stepHelicopter(heli, heliInput({ throttle: 1, lift: 0.2 }), 'heli', world);
       collided = collided || result.collided;
     }
     expect(collided).toBe(false);
@@ -88,12 +91,13 @@ describe('helicopter flight', () => {
 
   it('is blocked by the same building while flying below its roof', () => {
     const tower = makeAabb(0, -30, 12, 12, 20);
+    const world = flatWorld([tower]);
     const heli = createHeliState(0, 0, 0);
     heli.y = 6;
 
     let collided = false;
     for (let i = 0; i < 200; i++) {
-      const result = stepHelicopter(heli, heliInput({ throttle: 1 }), 'heli', [tower]);
+      const result = stepHelicopter(heli, heliInput({ throttle: 1 }), 'heli', world);
       heli.y = 6;
       heli.vy = 0;
       collided = collided || result.collided;
@@ -104,11 +108,12 @@ describe('helicopter flight', () => {
 
   it('reports the impact speed and keeps the airframe inside the city wall', () => {
     const wall = makeAabb(0, -6, 30, 2, 60);
+    const world = flatWorld([wall]);
     const heli = createHeliState(0, 0, 0);
     heli.y = 20;
     let impact = 0;
     for (let i = 0; i < 60; i++) {
-      const result = stepHelicopter(heli, heliInput({ throttle: 1 }), 'heli', [wall]);
+      const result = stepHelicopter(heli, heliInput({ throttle: 1 }), 'heli', world);
       impact = Math.max(impact, result.impactSpeed);
     }
     expect(impact).toBeGreaterThan(1);
@@ -119,10 +124,11 @@ describe('helicopter flight', () => {
     const a = createHeliState(4, 4, 0.3);
     const b = createHeliState(4, 4, 0.3);
     const tower = makeAabb(0, 20, 10, 10, 40);
+    const world = flatWorld([tower]);
     for (let i = 0; i < 90; i++) {
       const input = heliInput({ throttle: 0.6, steer: 0.3, lift: 0.4 });
-      stepHelicopter(a, input, 'police_heli', [tower]);
-      stepHelicopter(b, input, 'police_heli', [tower]);
+      stepHelicopter(a, input, 'police_heli', world);
+      stepHelicopter(b, input, 'police_heli', world);
     }
     expect(a).toEqual(b);
   });
@@ -136,11 +142,11 @@ describe('parachute and fall damage', () => {
     state.vy = -20;
 
     expect(canDeployParachute(state)).toBe(true);
-    const result = stepPlayer(state, footInput({ jump: true }), []);
+    const result = stepPlayer(state, footInput({ jump: true }), FLAT);
     expect(result.parachuteDeployed).toBe(true);
     expect(state.parachuting).toBe(true);
 
-    for (let i = 0; i < 40; i++) stepPlayer(state, footInput(), []);
+    for (let i = 0; i < 40; i++) stepPlayer(state, footInput(), FLAT);
     expect(state.vy).toBe(-PARACHUTE.fallSpeed);
   });
 
@@ -164,12 +170,12 @@ describe('parachute and fall damage', () => {
     state.onGround = false;
     state.vy = -20;
     state.fallPeakY = 45;
-    stepPlayer(state, footInput({ jump: true }), []);
+    stepPlayer(state, footInput({ jump: true }), FLAT);
 
     let damage = 0;
     let landed = false;
     for (let i = 0; i < 400 && !landed; i++) {
-      const result = stepPlayer(state, footInput(), []);
+      const result = stepPlayer(state, footInput(), FLAT);
       landed = result.landed;
       damage += result.fallDamage;
     }
@@ -189,7 +195,7 @@ describe('parachute and fall damage', () => {
     let damage = 0;
     let landed = false;
     for (let i = 0; i < 200 && !landed; i++) {
-      const result = stepPlayer(state, footInput(), []);
+      const result = stepPlayer(state, footInput(), FLAT);
       landed = result.landed;
       damage += result.fallDamage;
     }
@@ -210,20 +216,21 @@ describe('parachute and fall damage', () => {
     glide.y = 60;
     glide.onGround = false;
     glide.vy = -20;
-    stepPlayer(glide, footInput({ jump: true }), []);
-    for (let i = 0; i < 20; i++) stepPlayer(glide, footInput({ forward: 1 }), []);
+    stepPlayer(glide, footInput({ jump: true }), FLAT);
+    for (let i = 0; i < 20; i++) stepPlayer(glide, footInput({ forward: 1 }), FLAT);
     expect(Math.hypot(glide.vx, glide.vz)).toBeGreaterThan(PLAYER.walkSpeed);
     expect(Math.hypot(glide.vx, glide.vz)).toBeLessThanOrEqual(PARACHUTE.glideSpeed + 0.01);
   });
 
   it('lands on a roof instead of falling through it', () => {
     const roof = makeAabb(0, 0, 16, 16, 12);
+    const world = flatWorld([roof]);
     const state = createPlayerState(0, 0);
     state.y = 24;
     state.onGround = false;
     state.fallPeakY = 24;
 
-    for (let i = 0; i < 300; i++) stepPlayer(state, footInput(), [roof]);
+    for (let i = 0; i < 300; i++) stepPlayer(state, footInput(), world);
     expect(state.y).toBeCloseTo(12, 5);
     expect(state.onGround).toBe(true);
   });

@@ -1,7 +1,8 @@
-import { HELI_PHYSICS, VEHICLES, WORLD_HALF_SIZE } from '../config';
+import { HELI_PHYSICS, VEHICLES } from '../config';
 import type { VehicleType } from '../config';
 import { clamp, damp, forwardX, forwardZ, wrapAngle } from '../math';
 import type { Aabb } from '../math';
+import type { StepWorld } from './world';
 
 /** Airframe state of a flying vehicle. `y` is the altitude of the skids. */
 export interface HeliState {
@@ -58,7 +59,7 @@ function blocksAltitude(box: Aabb, y: number): boolean {
   return y < box.maxY - 0.2;
 }
 
-/** Push the airframe out of one box on the XZ plane, mirroring `resolveCircle`. */
+/** Push the airframe out of one box on the XZ plane, mirroring the circle push-out. */
 function pushOut(state: HeliState, box: Aabb, radius: number): void {
   const closestX = clamp(state.x, box.minX, box.maxX);
   const closestZ = clamp(state.z, box.minZ, box.maxZ);
@@ -94,7 +95,7 @@ export function stepHelicopter(
   state: HeliState,
   input: HeliInput,
   type: VehicleType,
-  colliders: readonly Aabb[],
+  world: StepWorld,
 ): HeliStepResult {
   const spec = VEHICLES[type];
   const dt = Math.max(0, input.dt);
@@ -108,7 +109,7 @@ export function stepHelicopter(
   const steer = clamp(input.steer, -1, 1);
   state.yaw = wrapAngle(state.yaw + steer * spec.steerRate * dt);
 
-  const airborne = state.y > 0;
+  const airborne = state.y > world.ground(state.x, state.z) + 0.01;
   const targetSpeed = throttle >= 0 ? throttle * spec.maxSpeed : throttle * spec.reverseMax;
   if (airborne || lift > 0) {
     const fx = forwardX(state.yaw);
@@ -139,7 +140,8 @@ export function stepHelicopter(
   for (let i = 0; i < steps; i++) {
     state.x += state.vx * sdt;
     state.z += state.vz * sdt;
-    for (const box of colliders) {
+    const boxes = world.grid.query(state.x, state.z, spec.radius);
+    for (const box of boxes) {
       if (!blocksAltitude(box, state.y)) continue;
       const closestX = clamp(state.x, box.minX, box.maxX);
       const closestZ = clamp(state.z, box.minZ, box.maxZ);
@@ -156,20 +158,15 @@ export function stepHelicopter(
     if (collided) break;
   }
 
-  const limit = WORLD_HALF_SIZE - 4;
-  if (state.x < -limit) {
-    state.x = -limit;
-    state.vx = Math.max(0, state.vx);
-  } else if (state.x > limit) {
-    state.x = limit;
-    state.vx = Math.min(0, state.vx);
-  }
-  if (state.z < -limit) {
-    state.z = -limit;
-    state.vz = Math.max(0, state.vz);
-  } else if (state.z > limit) {
-    state.z = limit;
-    state.vz = Math.min(0, state.vz);
+  // Off the asteroid there is nothing to land on: the void wind bleeds the
+  // airframe back toward the centre instead of letting it fly away forever.
+  if (!world.land(state.x, state.z)) {
+    const len = Math.hypot(state.x, state.z);
+    if (len > 1e-3) {
+      const pull = spec.maxSpeed * 0.6;
+      state.vx = damp(state.vx, (-state.x / len) * pull, 1.2, dt);
+      state.vz = damp(state.vz, (-state.z / len) * pull, 1.2, dt);
+    }
   }
 
   state.y += state.vy * dt;
@@ -178,9 +175,10 @@ export function stepHelicopter(
     if (state.vy > 0) state.vy = 0;
   }
 
-  if (state.y <= 0) {
+  const groundY = world.ground(state.x, state.z);
+  if (state.y <= groundY) {
     const groundImpact = Math.max(0, -state.vy);
-    state.y = 0;
+    state.y = groundY;
     state.vy = 0;
     state.vx = damp(state.vx, 0, GROUND_DRAG, dt);
     state.vz = damp(state.vz, 0, GROUND_DRAG, dt);

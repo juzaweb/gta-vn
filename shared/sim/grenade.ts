@@ -1,7 +1,7 @@
 import { GRENADE } from '../config';
-import type { Aabb } from '../math';
 import { clamp } from '../math';
 import { shotDirection } from './combat';
+import type { StepWorld } from './world';
 
 export interface GrenadeState {
   id: number;
@@ -48,10 +48,11 @@ export function createGrenade(
 }
 
 /** Push the grenade out of world boxes and reflect its velocity on the contact axis. */
-function resolveCollisions(grenade: GrenadeState, colliders: readonly Aabb[]): boolean {
+function resolveCollisions(grenade: GrenadeState, world: StepWorld): boolean {
   const r = GRENADE.bodyRadius;
+  const boxes = world.grid.query(grenade.x, grenade.z, r);
   let bounced = false;
-  for (const box of colliders) {
+  for (const box of boxes) {
     if (grenade.x < box.minX - r || grenade.x > box.maxX + r) continue;
     if (grenade.z < box.minZ - r || grenade.z > box.maxZ + r) continue;
     if (grenade.y < box.minY - r || grenade.y > box.maxY + r) continue;
@@ -96,7 +97,7 @@ function resolveCollisions(grenade: GrenadeState, colliders: readonly Aabb[]): b
 export function stepGrenade(
   grenade: GrenadeState,
   dt: number,
-  colliders: readonly Aabb[],
+  world: StepWorld,
 ): GrenadeStepResult {
   grenade.fuseRemaining -= dt;
 
@@ -111,10 +112,11 @@ export function stepGrenade(
     grenade.y += grenade.vy * stepDt;
     grenade.z += grenade.vz * stepDt;
 
-    if (resolveCollisions(grenade, colliders)) bounced = true;
+    if (resolveCollisions(grenade, world)) bounced = true;
 
-    if (grenade.y <= GRENADE.groundY) {
-      grenade.y = GRENADE.groundY;
+    const floor = world.ground(grenade.x, grenade.z) + GRENADE.groundY;
+    if (grenade.y <= floor) {
+      grenade.y = floor;
       if (grenade.vy < 0) {
         grenade.vy = -grenade.vy * GRENADE.restitution;
         if (Math.abs(grenade.vy) < GRENADE.sleepSpeed) grenade.vy = 0;

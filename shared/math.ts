@@ -103,22 +103,29 @@ export function pointInsideAabb(x: number, z: number, box: Aabb, margin = 0): bo
 }
 
 /**
- * Push a circle out of axis-aligned boxes on the XZ plane. Mutates `pos`.
- * Boxes whose top is at or below `feetY` are walked over, not blocked.
+ * Push a circle out of axis-aligned boxes on the XZ plane, respecting the
+ * vertical span of the mover. Mutates `pos`.
+ *
+ * A box is skipped when its top is at or below the feet (step over) or when its
+ * base is at or above the head (walk under), so a tunnel roof never ejects the
+ * player walking beneath it. `headY` defaults to `feetY + 1.8`.
+ *
  * Returns true when a collision was resolved.
  */
-export function resolveCircle(
+export function resolveCircleV(
   pos: Vec2,
   radius: number,
   boxes: readonly Aabb[],
   iterations = 2,
   feetY = 0,
+  headY = feetY + 1.8,
 ): boolean {
   let hit = false;
   for (let pass = 0; pass < iterations; pass++) {
     let moved = false;
     for (const box of boxes) {
       if (box.maxY <= feetY + 0.02) continue;
+      if (box.minY >= headY) continue;
       const closestX = clamp(pos.x, box.minX, box.maxX);
       const closestZ = clamp(pos.z, box.minZ, box.maxZ);
       const dx = pos.x - closestX;

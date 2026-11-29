@@ -3,10 +3,12 @@ import { FREEMODE_EVENTS, RP_REWARDS, VEHICLES } from '../shared/config';
 import { clamp, dist2XZ, wrapAngle } from '../shared/math';
 import type { FreemodeEventKind, FreemodeEventState } from '../shared/protocol';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
+import type { StepWorld } from '../shared/sim/world';
 import type { ServerPlayer, ServerVehicle } from './room';
 
 export interface EventRoomBridge {
   city: CityLayout;
+  world: StepWorld;
   players: Map<number, ServerPlayer>;
   vehicles: Map<number, ServerVehicle>;
   allocateVehicleId(): number;
@@ -341,7 +343,7 @@ export class FreemodeEventManager {
     const steer = clamp(yawDiff * 1.4, -1, 1);
     const throttle = v.car.speed < FREEMODE_EVENTS.armoredTruck.cruiseSpeed ? 0.72 : 0;
 
-    stepVehicle(v.car, { throttle, steer, handbrake: false, dt }, v.type, room.city.colliders);
+    stepVehicle(v.car, { throttle, steer, handbrake: false, dt }, v.type, room.world);
 
     if (Math.abs(v.car.x) > half - pitch * 0.35 || Math.abs(v.car.z) > half - pitch * 0.35) {
       this.truckSpawn.dir = ((dir + 2) % 4) as 0 | 1 | 2 | 3;

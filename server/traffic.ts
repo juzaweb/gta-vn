@@ -108,7 +108,7 @@ export class TrafficManager {
         throttle = v.car.speed < TRAFFIC.cruiseSpeed ? 0.68 : 0;
       }
 
-      stepVehicle(v.car, { throttle, steer, handbrake, dt }, v.type, room.city.colliders);
+      stepVehicle(v.car, { throttle, steer, handbrake, dt }, v.type, room.world);
 
       // Wrap/turn around if reaching outer boundary roads
       if (Math.abs(v.car.x) > half - pitch * 0.35 || Math.abs(v.car.z) > half - pitch * 0.35) {

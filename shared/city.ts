@@ -37,6 +37,8 @@ export interface ParkingSpot {
 export interface SpawnPoint {
   x: number;
   z: number;
+  /** Ground height at the spawn; the downtown plateau is flat at 0. */
+  y: number;
 }
 
 /** A concrete pad with a yellow `H`, where a helicopter waits for a pilot. */
@@ -73,6 +75,8 @@ export interface PoiPoint {
   name: string;
   x: number;
   z: number;
+  /** Ground height at the marker; the downtown plateau is flat at 0. */
+  y: number;
   yaw: number;
   radius: number;
   /** Safehouse-only purchase price. */
@@ -262,29 +266,24 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
     }
   }
 
-  const wallHeight = 40;
-  const outer = half + 12;
-  colliders.push(
-    makeAabb(0, -outer, size + 40, 8, wallHeight),
-    makeAabb(0, outer, size + 40, 8, wallHeight),
-    makeAabb(-outer, 0, 8, size + 40, wallHeight),
-    makeAabb(outer, 0, 8, size + 40, wallHeight),
-  );
+  // The asteroid coast is the boundary now: no artificial wall colliders.
+  // Blocks outside the land mask are pruned by the district pass (P4); the
+  // downtown core stays a flat plateau at y = 0.
 
   const spawnCandidates: SpawnPoint[] = [
-    { x: 4, z: 20 },
-    { x: -4, z: -20 },
-    { x: 20, z: -4 },
-    { x: -20, z: 4 },
-    { x: 4, z: -44 },
-    { x: 44, z: -4 },
-    { x: -4, z: 44 },
-    { x: -44, z: 4 },
+    { x: 4, z: 20, y: 0 },
+    { x: -4, z: -20, y: 0 },
+    { x: 20, z: -4, y: 0 },
+    { x: -20, z: 4, y: 0 },
+    { x: 4, z: -44, y: 0 },
+    { x: 44, z: -4, y: 0 },
+    { x: -4, z: 44, y: 0 },
+    { x: -44, z: 4, y: 0 },
   ];
   const spawns = spawnCandidates.filter(
     (spawn) => !colliders.some((box) => pointInsideAabb(spawn.x, spawn.z, box, 1.2)),
   );
-  if (spawns.length === 0) spawns.push({ x: 0, z: 20 });
+  if (spawns.length === 0) spawns.push({ x: 0, z: 20, y: 0 });
 
   const cappedParking = parking.slice(0, MAX_VEHICLES);
 
@@ -298,6 +297,7 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
       name: HELIPAD_NAMES[i] ?? `Bãi Đáp ${i + 1}`,
       x: pad.x,
       z: pad.z,
+      y: 0,
       yaw: pad.yaw,
       radius: pad.radius,
     });
@@ -574,6 +574,7 @@ export function generatePois(
       name: spec.name,
       x: Math.round(chosen.x * 10) / 10,
       z: Math.round(chosen.z * 10) / 10,
+      y: 0,
       yaw: chosen.yaw,
       radius: spec.radius,
     });
@@ -613,6 +614,7 @@ export function generatePois(
       name: SAFEHOUSE_NAMES[i] ?? `Nhà An Toàn ${i + 1}`,
       x: Math.round(candidate.x * 10) / 10,
       z: Math.round(candidate.z * 10) / 10,
+      y: 0,
       yaw: candidate.yaw,
       radius,
       price,
@@ -642,6 +644,7 @@ export function generatePois(
       name: spec.name,
       x: Math.round(chosen.x * 10) / 10,
       z: Math.round(chosen.z * 10) / 10,
+      y: 0,
       yaw: chosen.yaw,
       radius: spec.radius,
     });
@@ -660,6 +663,7 @@ export function generatePois(
       name: 'Bảng Tin Săn Lùng',
       x: Math.round(bountyChosen.x * 10) / 10,
       z: Math.round(bountyChosen.z * 10) / 10,
+      y: 0,
       yaw: bountyChosen.yaw,
       radius: BOUNTY.poiRadius,
     });
@@ -673,6 +677,7 @@ export function generatePois(
       name: 'Casino Lucky Seven',
       x: casinoSpot.x,
       z: casinoSpot.z,
+      y: 0,
       yaw: 0,
       radius: CASINO.poiRadius,
     });

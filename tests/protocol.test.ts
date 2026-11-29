@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NEON_COLORS } from '../shared/config';
+import { NEON_COLORS, PROTOCOL_VERSION } from '../shared/config';
 import {
   isValidBountySnapshot,
   isValidHeistSnapshot,
@@ -9,6 +9,40 @@ import {
   sanitizeGangTag,
   sanitizeName,
 } from '../shared/protocol';
+import type { WelcomeMessage } from '../shared/protocol';
+import { TERRAIN_M, TERRAIN_VERSION } from '../shared/terrain';
+
+describe('welcome payload', () => {
+  it('carries the terrain signature and the vertical spawn', () => {
+    const welcome: WelcomeMessage = {
+      t: 'welcome',
+      id: 1,
+      version: PROTOCOL_VERSION,
+      tick: 0,
+      cfg: {
+        tickRate: 20,
+        inputStep: 1 / 30,
+        interest: 200,
+        maxPlayers: 64,
+        worldSeed: 1337,
+        worldSize: 576,
+        worldVersion: 'deadbeef',
+        terrainVersion: TERRAIN_VERSION,
+        terrainRes: TERRAIN_M.res,
+      },
+      profile: { name: 'Tester', money: 0, skin: 0 },
+      spawn: { x: 0, y: 12.5, z: 0, yaw: 0 },
+      worldTime: 0.3,
+      weather: 'clear',
+      roster: [],
+    };
+    const parsed = JSON.parse(JSON.stringify(welcome)) as WelcomeMessage;
+    expect(parsed.version).toBe(11);
+    expect(parsed.cfg.terrainVersion).toBe(TERRAIN_VERSION);
+    expect(parsed.cfg.terrainRes).toBe(TERRAIN_M.res);
+    expect(parsed.spawn.y).toBe(12.5);
+  });
+});
 
 describe('protocol validation', () => {
   it('accepts a valid join', () => {

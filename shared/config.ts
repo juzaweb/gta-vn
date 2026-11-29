@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -9,11 +9,11 @@ export const TICK_MS = 1000 / TICK_RATE;
 export const SNAPSHOT_RATE = TICK_RATE;
 export const INPUT_RATE = 30;
 export const INPUT_STEP = 1 / INPUT_RATE;
-export const INTEREST_RADIUS = 120;
+export const INTEREST_RADIUS = 200;
 export const INTEREST_RADIUS_SQ = INTEREST_RADIUS * INTEREST_RADIUS;
 export const MAX_PLAYERS = 64;
 export const MAX_MESSAGE_BYTES = 4096;
-export const MAX_VEHICLES = 48;
+export const MAX_VEHICLES = 400;
 export const CHAT_MAX_LENGTH = 200;
 export const CHAT_MIN_INTERVAL_MS = 900;
 
@@ -35,8 +35,11 @@ export const WORLD: WorldConfig = {
   sidewalk: 3,
 };
 
-/** Half width of the playable city square; flight is clamped inside it. */
-export const WORLD_HALF_SIZE = (WORLD.blocksX * (WORLD.blockSize + WORLD.roadWidth)) / 2;
+/** Grade limits for wheels: above `limitDeg` a car stalls instead of climbing. */
+export const VEHICLE_SLOPE = {
+  limitDeg: 30,
+  gravity: 9.81,
+} as const;
 
 export const PLAYER = {
   radius: 0.4,

@@ -24,6 +24,7 @@ import {
   grenadeExplosionDamage,
   stepGrenade,
 } from '../shared/sim/grenade';
+import { flatWorld } from './support/world';
 
 const DT = 1 / 30;
 
@@ -43,80 +44,89 @@ function footInput(overrides: Partial<FootInput> = {}): FootInput {
 describe('player movement', () => {
   it('stops at a wall instead of passing through', () => {
     const wall = makeAabb(0, -2, 6, 1, 10);
+    const world = flatWorld([wall]);
     const state = createPlayerState(0, 0);
-    for (let i = 0; i < 60; i++) stepPlayer(state, footInput({ forward: 1 }), [wall]);
+    for (let i = 0; i < 60; i++) stepPlayer(state, footInput({ forward: 1 }), world);
     expect(state.z).toBeGreaterThan(-1.2);
     expect(state.z).toBeLessThan(-0.9);
   });
 
   it('slides along a wall when moving diagonally', () => {
     const wall = makeAabb(0, -2, 20, 1, 10);
+    const world = flatWorld([wall]);
     const state = createPlayerState(0, 0);
     for (let i = 0; i < 60; i++) {
-      stepPlayer(state, footInput({ forward: 1, strafe: 1 }), [wall]);
+      stepPlayer(state, footInput({ forward: 1, strafe: 1 }), world);
     }
     expect(state.x).toBeGreaterThan(2);
     expect(state.z).toBeGreaterThan(-1.2);
   });
 
   it('jumps and lands back on the ground', () => {
+    const world = flatWorld();
     const state = createPlayerState(0, 0);
-    stepPlayer(state, footInput({ jump: true }), []);
+    stepPlayer(state, footInput({ jump: true }), world);
     expect(state.onGround).toBe(false);
     expect(state.y).toBeGreaterThan(0);
-    for (let i = 0; i < 60; i++) stepPlayer(state, footInput(), []);
+    for (let i = 0; i < 60; i++) stepPlayer(state, footInput(), world);
     expect(state.y).toBe(0);
     expect(state.onGround).toBe(true);
   });
 
   it('falls under gravity', () => {
+    const world = flatWorld();
     const state = createPlayerState(0, 0);
     state.y = 5;
     state.onGround = false;
-    for (let i = 0; i < 90; i++) stepPlayer(state, footInput(), []);
+    for (let i = 0; i < 90; i++) stepPlayer(state, footInput(), world);
     expect(state.y).toBe(0);
     expect(state.vy).toBe(0);
   });
 
   it('walks at a limited speed', () => {
+    const world = flatWorld();
     const state = createPlayerState(0, 0);
-    for (let i = 0; i < 30; i++) stepPlayer(state, footInput({ forward: 1 }), []);
+    for (let i = 0; i < 30; i++) stepPlayer(state, footInput({ forward: 1 }), world);
     expect(Math.hypot(state.vx, state.vz)).toBeLessThanOrEqual(4.4);
   });
 });
 
 describe('vehicle physics', () => {
   it('accelerates when throttling', () => {
+    const world = flatWorld();
     const car = createCarState(0, 0, 0);
-    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', []);
+    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', world);
     expect(car.speed).toBeGreaterThan(5);
     expect(car.z).toBeLessThan(-2);
   });
 
   it('cannot exceed top speed', () => {
+    const world = flatWorld();
     const car = createCarState(0, 0, 0);
     for (let i = 0; i < 300; i++) {
-      stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sport', []);
+      stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sport', world);
     }
     expect(car.speed).toBeLessThanOrEqual(34.01);
   });
 
   it('turns while moving', () => {
+    const world = flatWorld();
     const car = createCarState(0, 0, 0);
-    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', []);
+    for (let i = 0; i < 60; i++) stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', world);
     const yawBefore = car.yaw;
     for (let i = 0; i < 30; i++) {
-      stepVehicle(car, { throttle: 1, steer: 1, handbrake: false, dt: DT }, 'sedan', []);
+      stepVehicle(car, { throttle: 1, steer: 1, handbrake: false, dt: DT }, 'sedan', world);
     }
     expect(Math.abs(car.yaw - yawBefore)).toBeGreaterThan(0.1);
   });
 
   it('stops when hitting a wall', () => {
     const wall = makeAabb(0, -9, 12, 1, 10);
+    const world = flatWorld([wall]);
     const car = createCarState(0, 0, 0);
     let collided = false;
     for (let i = 0; i < 120; i++) {
-      collided = stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', [wall]) || collided;
+      collided = stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: DT }, 'sedan', world) || collided;
     }
     expect(collided).toBe(true);
     expect(car.z).toBeGreaterThan(-9);
@@ -124,8 +134,9 @@ describe('vehicle physics', () => {
   });
 
   it('does not move without throttle', () => {
+    const world = flatWorld();
     const car = createCarState(5, 5, 1);
-    for (let i = 0; i < 30; i++) stepVehicle(car, { throttle: 0, steer: 1, handbrake: false, dt: DT }, 'sedan', []);
+    for (let i = 0; i < 30; i++) stepVehicle(car, { throttle: 0, steer: 1, handbrake: false, dt: DT }, 'sedan', world);
     expect(car.x).toBe(5);
     expect(car.z).toBe(5);
   });
@@ -319,44 +330,48 @@ describe('weapon loadout', () => {
 
 describe('grenade simulation', () => {
   it('settles on the ground after bouncing', () => {
+    const world = flatWorld();
     const grenade = createGrenade(1, 1, { x: 0, y: 5, z: 0 }, 0, 0);
     grenade.vx = 0;
     grenade.vy = 0;
     grenade.vz = 0;
-    for (let i = 0; i < 150; i++) stepGrenade(grenade, 1 / 60, []);
+    for (let i = 0; i < 150; i++) stepGrenade(grenade, 1 / 60, world);
     expect(grenade.y).toBeCloseTo(GRENADE.groundY, 2);
     expect(grenade.vy).toBe(0);
   });
 
   it('bounces off a wall and does not tunnel through it at high speed', () => {
     const wall = makeAabb(0, -2, 6, 1, 10);
+    const world = flatWorld([wall]);
     const grenade = createGrenade(1, 1, { x: 0, y: 1, z: 0 }, 0, 0);
     grenade.vx = 0;
     grenade.vy = 0;
     grenade.vz = -60;
-    stepGrenade(grenade, 1 / 20, [wall]);
+    stepGrenade(grenade, 1 / 20, world);
     expect(grenade.z).toBeGreaterThan(wall.minZ);
     expect(grenade.vz).toBeGreaterThan(0);
   });
 
   it('is deterministic for identical inputs', () => {
+    const world = flatWorld();
     const a = createGrenade(1, 1, { x: 0, y: 3, z: 0 }, 0.4, 0.2);
     const b = createGrenade(1, 1, { x: 0, y: 3, z: 0 }, 0.4, 0.2);
     for (let i = 0; i < 20; i++) {
-      stepGrenade(a, 1 / 30, []);
-      stepGrenade(b, 1 / 30, []);
+      stepGrenade(a, 1 / 30, world);
+      stepGrenade(b, 1 / 30, world);
     }
     expect(a).toEqual(b);
   });
 
   it('applies linear AoE falloff and reports detonation time', () => {
+    const world = flatWorld();
     expect(grenadeExplosionDamage(0)).toBe(GRENADE.maxDamage);
     expect(grenadeExplosionDamage(GRENADE.radius / 2)).toBeCloseTo(GRENADE.maxDamage / 2, 5);
     expect(grenadeExplosionDamage(GRENADE.radius)).toBe(0);
     expect(grenadeExplosionDamage(50)).toBe(0);
 
     const grenade = createGrenade(1, 1, { x: 0, y: 1, z: 0 }, 0, 0);
-    expect(stepGrenade(grenade, GRENADE.fuseSec + 0.01, []).exploded).toBe(true);
+    expect(stepGrenade(grenade, GRENADE.fuseSec + 0.01, world).exploded).toBe(true);
   });
 });
 
