@@ -12,9 +12,11 @@ import {
   NITRO,
   PLAYER,
   POLICE,
+  RP_REWARDS,
   SAFEHOUSE_CONFIG,
   TUNING_ARMOR_HP_MULTIPLIER,
   TUNING_COSTS,
+  UNLOCKS,
   VEHICLES,
   WEAPONS,
   tuningFlags,
@@ -26,6 +28,7 @@ import { switchWeapon, unlockWeapon } from '../shared/sim/combat';
 import { createGameServer } from '../server/gameServer';
 import type { GameServer } from '../server/gameServer';
 import type { ServerMessage, SnapshotMessage } from '../shared/protocol';
+import { seedMaxProgression, seedProgressionLevel } from './support/progression';
 
 const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaa';
 const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbb';
@@ -360,6 +363,8 @@ describe('game room', () => {
       armor: 0,
       unlockedWeapons: 3,
       chips: 0,
+      rp: 0,
+      level: 1,
     });
     const room = new GameRoom(store);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Stuck');
@@ -517,6 +522,7 @@ describe('game room', () => {
     const store = new ProfileStore(':memory:');
     let clock = 2650;
     const room = new GameRoom(store, () => clock);
+    seedProgressionLevel(store, TOKEN_A, UNLOCKS.grenade);
     const thrower = room.addPlayer(fakeConnection([]), TOKEN_A, 'Thrower');
     unlockWeapon(thrower.loadout, 'grenade');
     switchWeapon(thrower.loadout, 'grenade');
@@ -541,6 +547,7 @@ describe('game room', () => {
     const store = new ProfileStore(':memory:');
     let clock = 2700;
     const room = new GameRoom(store, () => clock);
+    seedProgressionLevel(store, TOKEN_A, UNLOCKS.grenade);
     const thrower = room.addPlayer(fakeConnection([]), TOKEN_A, 'Bomber');
     const near = room.addPlayer(fakeConnection([]), TOKEN_B, 'Near');
     const far = room.addPlayer(fakeConnection([]), TOKEN_C, 'Far');
@@ -614,6 +621,8 @@ describe('game room', () => {
     const store = new ProfileStore(':memory:');
     let clock = 5000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
+    seedMaxProgression(store, TOKEN_B);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Hustler');
     const attacker = room.addPlayer(fakeConnection([]), TOKEN_B, 'Raider');
     player.money = 1000;
@@ -738,6 +747,7 @@ describe('game room', () => {
     const store = new ProfileStore(':memory:');
     let clock = 9000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Tuner');
     player.money = 2000;
 
@@ -897,6 +907,7 @@ describe('game room', () => {
     const store = new ProfileStore(':memory:');
     let clock = 7000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const sent: ServerMessage[] = [];
     const racer = room.addPlayer(fakeConnection(sent), TOKEN_A, 'Racer');
 
@@ -947,6 +958,7 @@ describe('helicopter and parachute', () => {
     const store = new ProfileStore(':memory:');
     let clock = 40_000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Pilot');
     const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
 
@@ -986,6 +998,7 @@ describe('helicopter and parachute', () => {
     const store = new ProfileStore(':memory:');
     let clock = 50_000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Jumper');
     const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
 
@@ -1079,6 +1092,7 @@ describe('helicopter and parachute', () => {
     const store = new ProfileStore(':memory:');
     let clock = 80_000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const pilot = room.addPlayer(fakeConnection([]), TOKEN_A, 'Landing');
     const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
 
@@ -1276,6 +1290,8 @@ describe('gangs and safehouses', () => {
     const store = new ProfileStore(':memory:');
     let clock = 10_000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
+    seedMaxProgression(store, TOKEN_B);
     const buyer = room.addPlayer(fakeConnection([]), TOKEN_A, 'Chủ Nhà');
     const rival = room.addPlayer(fakeConnection([]), TOKEN_B, 'Kẻ Tranh Mua');
     const house = room.city.pois.find((poi) => poi.kind === 'safehouse')!;
@@ -1352,10 +1368,74 @@ describe('gangs and safehouses', () => {
     store.close();
   });
 
+  it('awards reputation on a player kill and increments its counter', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 1000;
+    const room = new GameRoom(store, () => clock);
+    const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'RepHunter');
+    const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'RepVictim');
+    shooter.move.yaw = 0;
+    victim.move.x = shooter.move.x;
+    victim.move.z = shooter.move.z - 4;
+
+    for (let i = 0; i < 5; i++) {
+      clock += 0.4;
+      room.handleShoot(shooter, 0, 0);
+    }
+    expect(victim.dead).toBe(true);
+    expect(room.progression.rpOf(shooter.id)).toBeGreaterThanOrEqual(RP_REWARDS.playerKill);
+    expect(room.progression.counterOf(shooter.id, 'playerKills')).toBe(1);
+    store.close();
+  });
+
+  it('gates the bank heist, helicopter, grenade and LS Customs by level', () => {
+    const store = new ProfileStore(':memory:');
+    let clock = 6000;
+    const room = new GameRoom(store, () => clock);
+    const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'LowLevel');
+
+    // Bank heist is refused below the gate.
+    const bank = room.city.pois.find((poi) => poi.kind === 'bank')!;
+    player.move.x = bank.x;
+    player.move.z = bank.z;
+    room.handleInteract(player);
+    expect(room.heists.isParticipant(player.id)).toBe(false);
+
+    // Helicopter entry is refused, the seat stays empty.
+    const heli = [...room.vehicles.values()].find((v) => v.type === 'heli')!;
+    player.move.x = heli.car.x;
+    player.move.z = heli.car.z;
+    room.handleVehicle(player, 'enter');
+    expect(player.vehicleId).toBeNull();
+    expect(heli.driverId).toBeNull();
+
+    // Grenade is not sold and cannot be thrown.
+    const ammu = room.city.pois.find((poi) => poi.kind === 'ammu')!;
+    player.money = 5000;
+    player.move.x = ammu.x;
+    player.move.z = ammu.z;
+    room.handleShop(player, 'grenade');
+    expect(player.loadout.unlocked & (1 << WEAPONS.grenade.index)).toBe(0);
+    expect(room.grenades.size).toBe(0);
+
+    // LS Customs refuses to tune.
+    const customs = room.city.pois.find((poi) => poi.kind === 'customs')!;
+    const sedan = [...room.vehicles.values()].find((v) => v.type === 'sedan')!;
+    sedan.car.x = customs.x;
+    sedan.car.z = customs.z;
+    player.vehicleId = sedan.id;
+    player.seat = 0;
+    sedan.driverId = player.id;
+    room.handleTune(player, 'nitro');
+    expect(sedan.tuning.hasNitro).toBe(false);
+    store.close();
+  });
+
   it('keeps the wanted cooldown active for thirty seconds after resting', () => {
     const store = new ProfileStore(':memory:');
     let clock = 20_000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, TOKEN_A);
     const owner = room.addPlayer(fakeConnection([]), TOKEN_A, 'Ẩn Náu');
     const house = room.city.pois.find((poi) => poi.kind === 'safehouse')!;
     owner.money = house.price!;

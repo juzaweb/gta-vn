@@ -1,6 +1,6 @@
 import { isPositionFree } from '../shared/city';
 import type { CityLayout, PoiPoint } from '../shared/city';
-import { HEISTS } from '../shared/config';
+import { HEISTS, RP_REWARDS } from '../shared/config';
 import { dist2XZ } from '../shared/math';
 import type { HeistSnapshot, HeistStage } from '../shared/protocol';
 import type { ServerPlayer } from './room';
@@ -13,6 +13,18 @@ export interface HeistRoomBridge {
   addWanted(player: ServerPlayer, minStars: number, increment: boolean): void;
   awardMoney(player: ServerPlayer, amount: number): void;
   hasActiveMission(playerId: number): boolean;
+  /**
+   * Level gate for the vault; returns the level when too low, or null when the
+   * player may start. Absent on bridges that do not run progression (tests).
+   */
+  heistLevelBlock?(playerId: number): number | null;
+  /** Optional progression hook, absent until the reputation system is wired. */
+  awardRp?(
+    playerId: number,
+    reason: 'bankHeist',
+    metric?: 'heists',
+    amount?: number,
+  ): void;
 }
 
 interface Participant {
@@ -180,6 +192,7 @@ export class HeistManager {
           `Nhặt được 1 túi tiền (+$${value}). Đang mang ${participant.bags}/${HEISTS.maxBagsPerPlayer}.`,
           'ok',
         );
+        room.awardRp?.(player.id, 'bankHeist', undefined, RP_REWARDS.bankHeistBag);
         return;
       }
 
@@ -226,6 +239,15 @@ export class HeistManager {
     }
     if (room.hasActiveMission(player.id)) {
       room.notify(player.id, 'Bạn đang thực hiện một phi vụ khác!', 'warn');
+      return false;
+    }
+    const blocked = room.heistLevelBlock?.(player.id);
+    if (blocked !== undefined && blocked !== null) {
+      room.notify(
+        player.id,
+        `Cần đạt cấp ${blocked} để bắt đầu cướp ngân hàng (hiện tại thấp hơn).`,
+        'warn',
+      );
       return false;
     }
 
@@ -582,6 +604,10 @@ export class HeistManager {
     }
     this.drops = this.drops.filter((drop) => drop.bankId !== heist.bank.id);
     if (success) {
+      for (const playerId of heist.participants.keys()) {
+        const player = room.players.get(playerId);
+        if (player) room.awardRp?.(playerId, 'bankHeist', 'heists');
+      }
       room.broadcastEventMsg(
         `[Ngân hàng] Phi vụ thành công! Tổng tiền rửa được: $${heist.totalPaid}.`,
         'ok',

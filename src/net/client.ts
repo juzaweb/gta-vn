@@ -8,6 +8,7 @@ import type {
   GangAction,
   GangStateMessage,
   InputMessage,
+  ProgressionMessage,
   SafehouseAction,
   SafehouseStateMessage,
   ServerMessage,
@@ -40,6 +41,7 @@ export interface NetHandlers {
   onStatus(status: NetStatus): void;
   onGangState(state: GangStateMessage): void;
   onSafehouseState(state: SafehouseStateMessage): void;
+  onProgression(message: ProgressionMessage): void;
 }
 
 const PING_INTERVAL = 3000;
@@ -136,6 +138,9 @@ export class NetClient {
       case 'safehouse_state':
         this.handlers.onSafehouseState(message);
         break;
+      case 'progression':
+        this.handlers.onProgression(message);
+        break;
       case 'pong': {
         const rtt = Math.max(0, performance.now() - message.ts);
         this.latency = this.latency === 0 ? rtt : this.latency * 0.8 + rtt * 0.2;
@@ -228,6 +233,10 @@ export class NetClient {
     if (request.stake !== undefined) message.stake = request.stake;
     if (request.color !== undefined) message.color = request.color;
     this.send(message);
+  }
+
+  sendClaimObjectives(): void {
+    this.send({ t: 'objectives', action: 'claim' });
   }
 
   disconnect(): void {

@@ -155,6 +155,7 @@ export class MissionManager {
             );
           player.money += reward;
           room.notify(playerId, `Cướp tiệm thành công! Nhận +$${reward}`, 'ok');
+          room.awardRp(playerId, 'robbery', 'robberies');
         }
       } else {
         if (d2 <= deliveryRadiusSq) {
@@ -169,6 +170,7 @@ export class MissionManager {
               : `Giao hàng lậu thành công! +$${reward}`,
             'ok',
           );
+          room.awardRp(playerId, 'delivery', 'deliveries');
           continue;
         }
         if (mission.timeLeft <= 0) {

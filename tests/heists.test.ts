@@ -4,6 +4,7 @@ import type { HeistSnapshot } from '../shared/protocol';
 import { ProfileStore } from '../server/persistence';
 import { GameRoom } from '../server/room';
 import type { PlayerConnection, ServerPlayer } from '../server/room';
+import { seedMaxProgression } from './support/progression';
 
 const TOKEN_A = 'aaaaaaaaaaaaaaaaaaaa';
 const TOKEN_B = 'bbbbbbbbbbbbbbbbbbbb';
@@ -23,6 +24,10 @@ function harness(): Harness {
   const store = new ProfileStore(':memory:');
   let clock = 1000;
   const room = new GameRoom(store, () => clock);
+  // The vault needs a high enough level; seed the cap so legacy assertions that
+  // check exact payouts are not disturbed by level-up cash.
+  seedMaxProgression(store, TOKEN_A);
+  seedMaxProgression(store, TOKEN_B);
   const advance = (seconds: number): void => {
     let left = seconds;
     let guard = 0;

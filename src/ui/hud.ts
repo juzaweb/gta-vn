@@ -57,6 +57,11 @@ export interface HudState {
   weatherLabel: string;
   weatherIcon: string;
   gang?: GangBadge | null;
+  /** Level and RP bar shown next to the player name. */
+  level: number;
+  rp: number;
+  rpInto: number;
+  rpSpan: number;
 }
 
 export interface ScoreRow {
@@ -64,6 +69,7 @@ export interface ScoreRow {
   kills: number;
   deaths: number;
   self: boolean;
+  level?: number;
   tag?: string;
   color?: number;
 }
@@ -127,6 +133,11 @@ const TEMPLATE = /* html */ `
       <div class="hud-bounty-meta" data-el="bounty-meta"></div>
     </div>
     <div class="hud-toast" data-el="toast"></div>
+    <div class="hud-unlock" data-el="unlock">
+      <div class="hud-unlock-kicker" data-el="unlock-kicker">THÀNH TỰU</div>
+      <div class="hud-unlock-title" data-el="unlock-title"></div>
+      <div class="hud-unlock-meta" data-el="unlock-meta"></div>
+    </div>
     <div class="hud-radio" data-el="radio">
       <div class="hud-radio-icon">♫</div>
       <div class="hud-radio-info">
@@ -143,10 +154,14 @@ const TEMPLATE = /* html */ `
     </div>
     <div class="hud-crosshair" data-el="crosshair"><i></i><i></i><i></i><i></i></div>
     <div class="hud-bottom-left">
-      <div class="hud-name"><span class="hud-gang" data-el="gangtag"></span><span data-el="playername">Tài xế</span></div>
+      <div class="hud-name">
+        <span class="hud-level" data-el="level" title="Cấp danh vọng">1</span>
+        <span class="hud-gang" data-el="gangtag"></span><span data-el="playername">Tài xế</span>
+      </div>
+      <div class="hud-rp"><div class="hud-rp-fill" data-el="rp-fill"></div></div>
       <div class="hud-armor"><div class="hud-armor-fill" data-el="armorfill"></div><span data-el="armor">0</span></div>
       <div class="hud-health"><div class="hud-health-fill" data-el="healthfill"></div><span data-el="health">100</span></div>
-      <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b></div>
+      <div class="hud-stats">Hạ gục <b data-el="kills">0</b> · Chết <b data-el="deaths">0</b> · <b data-el="rp">0</b> RP</div>
     </div>
     <div class="hud-bottom-right">
       <div class="hud-seat" data-el="seat">Tài xế</div>
@@ -163,14 +178,14 @@ const TEMPLATE = /* html */ `
       <div class="hud-reload" data-el="reload">Đang nạp…</div>
     </div>
     <canvas class="hud-minimap" data-el="minimap" width="190" height="190"></canvas>
-    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe (nhảy khỏi trực thăng) · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · B băng đảng · Enter chat · Tab bảng điểm</div>
+    <div class="hud-help">WASD di chuyển · Shift chạy/Nitro · Space nhảy/phanh tay · F lên/xuống xe (nhảy khỏi trực thăng) · L đèn pha · E tương tác · Chuột trái bắn · G ném lựu đạn · R nạp đạn · 1–6 đổi súng · N đổi đài · B băng đảng · P danh vọng · Enter chat · Tab bảng điểm</div>
     <div class="hud-lock" data-el="lock"><div class="hud-lock-card"><b>Chạm để chơi tiếp</b><span>Con trỏ chuột đang được thả tự do</span></div></div>
     <div class="hud-death" data-el="death"><div class="hud-death-card"><b>Bạn đã gục ngã</b><span data-el="death-countdown">Hồi sinh sau 4 giây</span></div></div>
     <div class="hud-scoreboard" data-el="scoreboard">
       <div class="hud-scoreboard-card">
         <div class="hud-scoreboard-title">Bảng điểm thành phố</div>
         <table>
-          <thead><tr><th>Tên</th><th>Hạ gục</th><th>Chết</th></tr></thead>
+          <thead><tr><th>Tên</th><th>Cấp</th><th>Hạ gục</th><th>Chết</th></tr></thead>
           <tbody data-el="scorebody"></tbody>
         </table>
         <div class="hud-scoreboard-hint">Giữ Tab để xem</div>
@@ -205,6 +220,9 @@ export class Hud {
   private readonly killfeed: HTMLElement;
   private readonly nameEl: HTMLElement;
   private readonly gangTagEl: HTMLElement;
+  private readonly levelEl: HTMLElement;
+  private readonly rpFill: HTMLElement;
+  private readonly rpValueEl: HTMLElement;
   private readonly armorBox: HTMLElement;
   private readonly armorFill: HTMLElement;
   private readonly armorEl: HTMLElement;
@@ -234,6 +252,11 @@ export class Hud {
   private readonly altitudeHint: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
+  private readonly unlockEl: HTMLElement;
+  private readonly unlockKicker: HTMLElement;
+  private readonly unlockTitle: HTMLElement;
+  private readonly unlockMeta: HTMLElement;
+  private unlockTimer = 0;
   private readonly radioEl: HTMLElement;
   private readonly radioName: HTMLElement;
   private radioTimer = 0;
@@ -282,6 +305,9 @@ export class Hud {
     this.killfeed = el(hud, 'killfeed');
     this.nameEl = el(hud, 'playername');
     this.gangTagEl = el(hud, 'gangtag');
+    this.levelEl = el(hud, 'level');
+    this.rpFill = el(hud, 'rp-fill');
+    this.rpValueEl = el(hud, 'rp');
     const armorBox = hud.querySelector('.hud-armor');
     if (!(armorBox instanceof HTMLElement)) throw new Error('Thiếu hud-armor');
     this.armorBox = armorBox;
@@ -312,6 +338,10 @@ export class Hud {
     this.altitudeValue = el(hud, 'altitude-value');
     this.altitudeHint = el(hud, 'altitude-hint');
     this.toastEl = el(hud, 'toast');
+    this.unlockEl = el(hud, 'unlock');
+    this.unlockKicker = el(hud, 'unlock-kicker');
+    this.unlockTitle = el(hud, 'unlock-title');
+    this.unlockMeta = el(hud, 'unlock-meta');
     this.radioEl = el(hud, 'radio');
     this.radioName = el(hud, 'radio-name');
     this.seatEl = el(hud, 'seat');
@@ -355,6 +385,12 @@ export class Hud {
     this.healthEl.textContent = String(hp);
     this.moneyEl.textContent = `$${state.money.toLocaleString('vi-VN')}`;
     this.chipsEl.textContent = `${state.chips.toLocaleString('vi-VN')} chip`;
+    const level = Math.max(1, Math.round(state.level));
+    if (this.levelEl.textContent !== String(level)) this.levelEl.textContent = String(level);
+    this.rpValueEl.textContent = state.rp.toLocaleString('vi-VN');
+    const rpPct =
+      state.rpSpan > 0 ? Math.max(0, Math.min(100, (state.rpInto / state.rpSpan) * 100)) : 100;
+    this.rpFill.style.width = `${rpPct}%`;
     this.weaponEl.textContent = state.weaponLabel;
     if (state.ammoMode === 'melee') {
       this.magEl.textContent = '∞';
@@ -554,8 +590,21 @@ export class Hud {
     }, 3400);
   }
 
-  showRadio(name: string, channel: number): void {
-    this.radioName.textContent = name;
+  /** Large centre banner for a level-up or a newly unlocked achievement. */
+  showUnlock(kicker: string, title: string, meta: string): void {
+    this.unlockKicker.textContent = kicker;
+    this.unlockTitle.textContent = title;
+    this.unlockMeta.textContent = meta;
+    this.unlockEl.classList.remove('visible');
+    void this.unlockEl.offsetWidth;
+    this.unlockEl.classList.add('visible');
+    window.clearTimeout(this.unlockTimer);
+    this.unlockTimer = window.setTimeout(() => {
+      this.unlockEl.classList.remove('visible');
+    }, 4200);
+  }
+
+  showRadio(name: string, channel: number): void {    this.radioName.textContent = name;
     this.radioEl.dataset.channel = String(channel);
     this.radioEl.classList.add('visible');
     window.clearTimeout(this.radioTimer);
@@ -589,11 +638,14 @@ export class Hud {
         name.appendChild(tag);
       }
       name.appendChild(document.createTextNode(row.name));
+      const level = document.createElement('td');
+      level.className = 'score-level';
+      level.textContent = String(row.level ?? 1);
       const kills = document.createElement('td');
       kills.textContent = String(row.kills);
       const deaths = document.createElement('td');
       deaths.textContent = String(row.deaths);
-      tr.append(name, kills, deaths);
+      tr.append(name, level, kills, deaths);
       this.scoreBody.appendChild(tr);
     }
   }

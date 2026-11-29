@@ -633,6 +633,21 @@ export class GameAudio {
     window.setTimeout(() => this.tone(190, 120, 0.22, 0.12, 'sawtooth'), 150);
   }
 
+  /** Rising major chord that swells when the player levels up. */
+  levelUp(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, index) => {
+      window.setTimeout(() => this.tone(freq, freq * 1.01, 0.24, 0.16, 'triangle'), index * 85);
+    });
+    window.setTimeout(() => this.tone(1046.5, 1567.98, 0.35, 0.14, 'triangle'), 360);
+  }
+
+  /** Two-note "ting" when an achievement unlocks. */
+  achievement(): void {
+    this.tone(1046.5, 1318.51, 0.1, 0.15, 'triangle');
+    window.setTimeout(() => this.tone(1318.51, 1760, 0.16, 0.14, 'triangle'), 95);
+  }
+
   /**
    * Rotor chop of the nearest airframe. `volume` is `0..1`, `0` silences it;
    * the LFO and the filter open up with a spooled engine.

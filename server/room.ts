@@ -23,6 +23,8 @@ import {
   POLICE,
   PROTOCOL_VERSION,
   RATE_LIMITS,
+  RP_DISTANCE,
+  RP_REWARDS,
   SAFEHOUSE_CONFIG,
   SHOP_PRICES,
   TICK_RATE,
@@ -30,6 +32,7 @@ import {
   TUNING_ARMOR_HP_MULTIPLIER,
   TUNING_COSTS,
   tuningFlags,
+  UNLOCKS,
   VEHICLE_DAMAGE,
   VEHICLES,
   WEAPON_BY_INDEX,
@@ -62,6 +65,7 @@ import type {
   WelcomeMessage,
 } from '../shared/protocol';
 import { sanitizeGangTag, sanitizeChat } from '../shared/protocol';
+import type { ObjectiveAction } from '../shared/protocol';
 import {
   castPellets,
   castShot,
@@ -99,6 +103,8 @@ import { HeistManager } from './heists';
 import { MissionManager } from './missions';
 import type { ProfileStore, StoredGang, StoredSafehouse } from './persistence';
 import { PoliceManager } from './police';
+import { ProgressionManager } from './progression';
+import type { RpReason } from './progression';
 import { TrafficManager } from './traffic';
 
 export interface PlayerConnection {
@@ -150,6 +156,10 @@ export interface ServerPlayer {
   /** Safehouse poi id chosen as respawn point, null when nothing is owned. */
   spawnSafehouse: number | null;
   safehouseCooldownUntil: number;
+  /** Lifetime reputation points, mirrored from the progression manager. */
+  rp: number;
+  /** Level derived from `rp`, `1..PROGRESSION.maxLevel`. */
+  level: number;
 }
 
 export interface ServerVehicle {
@@ -196,6 +206,7 @@ export class GameRoom {
   readonly heists = new HeistManager();
   readonly bounties = new BountyManager();
   readonly casino: CasinoManager;
+  readonly progression: ProgressionManager;
   readonly grenades = new Map<number, GrenadeState>();
   events: GameEvent[] = [];
   tickCount = 0;
@@ -231,6 +242,7 @@ export class GameRoom {
     this.lastTickAt = now();
     this.weatherUntil = this.lastTickAt + weatherDuration(random);
     this.city = getCity();
+    this.progression = new ProgressionManager(profiles);
     this.loadGangs();
     this.loadSafehouses();
     for (const spot of this.city.parking) {
@@ -348,6 +360,8 @@ export class GameRoom {
       gangLeader: false,
       spawnSafehouse: null,
       safehouseCooldownUntil: 0,
+      rp: 0,
+      level: 1,
     };
 
     this.players.set(player.id, player);
@@ -361,6 +375,7 @@ export class GameRoom {
       ...(player.gangTag ? { tag: player.gangTag, color: player.gangColor ?? 0 } : {}),
     });
     this.send(player, this.welcomeFor(player));
+    this.progression.attach(player, this);
     this.sendGangState(player);
     this.sendSafehouseStates(player);
     return player;
@@ -372,6 +387,7 @@ export class GameRoom {
     this.missions.removePlayer(id);
     this.heists.removePlayer(id, this.now(), this);
     this.bounties.removePlayer(id, this);
+    this.progression.detach(player);
     this.releaseVehicle(player);
     this.profiles.save(this.profileOf(player));
     const gangId = player.gangId;
@@ -388,7 +404,9 @@ export class GameRoom {
   }
 
   saveAll(): void {
+    this.progression.saveAll();
     for (const player of this.players.values()) {
+      this.progression.syncPlayer(player);
       this.savePlayer(player);
     }
   }
@@ -601,6 +619,8 @@ export class GameRoom {
       'ok',
     );
     this.broadcastEventMsg(`${player.name} đã lập băng đảng [${gang.tag}]!`, 'ok');
+    this.progression.award(player, 'gangCreate', RP_REWARDS.gangCreate, this);
+    this.progression.flushPlayer(player, this);
     this.sendGangState(player);
   }
 
@@ -734,6 +754,16 @@ export class GameRoom {
     return !!owner && owner.gangId === player.gangId;
   }
 
+  /** Claims the daily objective bonus once all three objectives are complete. */
+  handleObjectives(player: ServerPlayer, action: ObjectiveAction): void {
+    if (action !== 'claim') return;
+    const claimed = this.progression.claimDaily(player, this);
+    if (!claimed) {
+      this.notify(player.id, 'Chưa hoàn thành đủ 3 mục tiêu ngày hoặc đã nhận thưởng.', 'warn');
+    }
+    this.progression.flushPlayer(player, this);
+  }
+
   handleSafehouse(player: ServerPlayer, action: SafehouseAction, poiId: number): void {
     if (player.dead) return;
     const poi = this.safehousePoi(poiId);
@@ -797,6 +827,9 @@ export class GameRoom {
     });
     if (player.spawnSafehouse === null) player.spawnSafehouse = poi.id;
     this.notify(player.id, `Đã mua ${poi.name} (-$${price}) — hồi sinh & ẩn náu từ đây.`, 'ok');
+    this.progression.award(player, 'safehousePurchase', RP_REWARDS.safehousePurchase, this);
+    this.progression.bump(player, 'safehousesOwned', 1, this);
+    this.progression.flushPlayer(player, this);
     this.broadcastSafehouseStates();
   }
 
@@ -1035,6 +1068,7 @@ export class GameRoom {
     }
 
     const bagSlow = this.heists.speedMultiplier(player.id);
+    const wasParachuting = player.move.parachuting;
     const result = stepPlayer(
       player.move,
       {
@@ -1050,6 +1084,10 @@ export class GameRoom {
     );
     if (result.parachuteDeployed) {
       this.notify(player.id, 'Đã bung dù — dùng WASD để lượn.', 'ok');
+    }
+    if (wasParachuting && result.landed) {
+      this.progression.bump(player, 'parachuteLandings', 1, this);
+      this.progression.flushPlayer(player, this);
     }
     if (result.fallDamage > 0) {
       this.applyArmorAndHealth(player, result.fallDamage);
@@ -1373,6 +1411,10 @@ export class GameRoom {
   }
 
   private throwGrenade(player: ServerPlayer, yaw: number, pitch: number, now: number): void {
+    if (!this.progression.hasUnlock(player.id, 'grenade')) {
+      this.notify(player.id, `Cần đạt cấp ${UNLOCKS.grenade} để dùng lựu đạn.`, 'warn');
+      return;
+    }
     const loadout = player.loadout;
     const ammo = loadout.ammo.grenade;
     const spec = WEAPONS.grenade;
@@ -1436,7 +1478,9 @@ export class GameRoom {
       const dmg = grenadeExplosionDamage(Math.hypot(dx, dy, dz));
       if (dmg <= 0) continue;
       if (attacker && attacker.id !== victim.id) {
+        const wasAlive = !victim.dead;
         this.damage(attacker, victim, dmg, weapon);
+        if (wasAlive && victim.dead) this.progression.bump(attacker, 'grenadeKills', 1, this);
       } else {
         this.damageFromCop(-grenade.id, victim, dmg, weapon);
       }
@@ -1454,6 +1498,7 @@ export class GameRoom {
       if (dmg <= 0) continue;
       this.addWanted(attacker, 1, false);
       this.police.damageCop(cop.id, dmg, attacker, weapon, now, this);
+      if (cop.dead) this.progression.bump(attacker, 'grenadeKills', 1, this);
     }
 
     for (const civ of this.civilians.civilians.values()) {
@@ -1463,6 +1508,7 @@ export class GameRoom {
       );
       if (dmg <= 0) continue;
       this.civilians.damageCivilian(civ.id, dmg, attacker, weapon, now, this);
+      if (civ.dead) this.progression.bump(attacker, 'grenadeKills', 1, this);
     }
 
     for (const vehicle of this.vehicles.values()) {
@@ -1527,6 +1573,11 @@ export class GameRoom {
     const claimed = this.killPlayer(killer.id, victim, weapon);
     killer.kills += 1;
     killer.money += PLAYER.killReward;
+    if (this.progression.consumeHourly(killer.id, 'playerKill')) {
+      this.progression.award(killer, 'playerKill', undefined, this);
+      this.progression.bump(killer, 'playerKills', 1, this);
+      this.progression.flushPlayer(killer, this);
+    }
     // A bounty kill is a paid contract, not a crime worth an extra star.
     if (!claimed) this.addWanted(killer, 1, true);
   }
@@ -1597,6 +1648,15 @@ export class GameRoom {
     if (!best || bestSeat < 0) return;
     const maxDist = PLAYER.enterVehicleDistance + 1.5;
     if (bestDist > maxDist * maxDist) return;
+    // Level gate: an airframe needs a licensed pilot, cars never do.
+    if (isHeliType(best.type) && bestSeat === 0 && !this.progression.hasUnlock(player.id, 'helicopter')) {
+      this.notify(
+        player.id,
+        `Cần đạt cấp ${UNLOCKS.helicopter} để lái trực thăng.`,
+        'warn',
+      );
+      return;
+    }
 
     const now = this.now();
     if (best.npcTraffic) {
@@ -1849,6 +1909,14 @@ export class GameRoom {
         break;
       }
       case 'grenade': {
+        if (!this.progression.hasUnlock(player.id, 'grenade')) {
+          this.notify(
+            player.id,
+            `Ammu-Nation chỉ bán lựu đạn từ cấp ${UNLOCKS.grenade}.`,
+            'warn',
+          );
+          return;
+        }
         const ammo = player.loadout.ammo.grenade;
         const owned = hasWeapon(player.loadout, 'grenade');
         if (owned && ammo.mag >= GRENADE.maxCarry) {
@@ -1900,6 +1968,10 @@ export class GameRoom {
   }
 
   handleTune(player: ServerPlayer, upgrade: TuningItem, neon?: number): void {
+    if (!this.progression.hasUnlock(player.id, 'customs')) {
+      this.notify(player.id, `LS Customs chỉ phục vụ từ cấp ${UNLOCKS.customs}.`, 'warn');
+      return;
+    }
     if (player.dead || player.vehicleId === null) {
       this.notify(player.id, 'Bạn cần ngồi trong xe tại LS Customs để độ xe!', 'warn');
       return;
@@ -1968,6 +2040,9 @@ export class GameRoom {
         break;
       }
     }
+    this.progression.award(player, 'tunePurchase', RP_REWARDS.tunePurchase, this);
+    this.progression.bump(player, 'carsTuned', 1, this);
+    this.progression.flushPlayer(player, this);
   }
 
   private tryPayNSpray(player: ServerPlayer, vehicle: ServerVehicle, now: number): boolean {
@@ -2062,15 +2137,21 @@ export class GameRoom {
           player.evading = true;
           player.evadeTimer -= dt;
           if (player.evadeTimer <= 0) {
-            player.money += POLICE.evadeRewardPerStar * player.wanted;
+            const stars = player.wanted;
+            player.money += POLICE.evadeRewardPerStar * stars;
             player.wanted = 0;
             player.evading = false;
             player.evadeTimer = 0;
+            this.progression.award(player, 'evadeWanted', RP_REWARDS.evadeWanted * stars, this);
+            this.progression.bump(player, 'wantedEvaded', stars, this);
+            this.progression.flushPlayer(player, this);
           }
         }
       }
+      this.tickDistance(player, dt);
     }
 
+    this.progression.tick(now, this);
     this.police.tick(dt, now, this);
     this.civilians.tick(dt, now, this);
     this.traffic.tick(dt, now, this);
@@ -2081,11 +2162,34 @@ export class GameRoom {
     this.casino.tick(now);
     this.tickGrenades(dt);
     this.tickVehicles(dt, now);
+    for (const player of this.players.values()) this.progression.flushPlayer(player, this);
     if (this.ramCooldowns.size > 64) {
       for (const [key, until] of this.ramCooldowns) {
         if (until <= now) this.ramCooldowns.delete(key);
       }
     }
+  }
+
+  /** Accrues driving/flying distance RP only above the anti-farm speed floor. */
+  private tickDistance(player: ServerPlayer, dt: number): void {
+    const car = player.vehicleId !== null ? this.vehicles.get(player.vehicleId) : undefined;
+    if (!car || car.wrecked || player.seat !== 0) return;
+    if (car.heli) {
+      const speed = Math.hypot(car.heli.vx, car.heli.vz);
+      if (speed > RP_DISTANCE.minSpeed) {
+        this.progression.addDistance(player, 'heli', speed * dt, this);
+      }
+      return;
+    }
+    const speed = Math.abs(car.car.speed);
+    if (speed > RP_DISTANCE.minSpeed) {
+      this.progression.addDistance(player, 'drive', speed * dt, this);
+    }
+  }
+
+  /** Null when the player may start a bank heist, otherwise the required level. */
+  heistLevelBlock(playerId: number): number | null {
+    return this.progression.hasUnlock(playerId, 'bankHeist') ? null : UNLOCKS.bankHeist;
   }
 
   private tickVehicles(dt: number, now: number): void {
@@ -2440,6 +2544,7 @@ export class GameRoom {
         name: other.name,
         skin: other.skin,
         hp: other.hp,
+        level: this.progression.levelOf(other.id),
       };
       if (other.gangTag) {
         entry.tag = other.gangTag;
@@ -2504,6 +2609,7 @@ export class GameRoom {
         this.flagsFor(other, now),
         other.kills,
         other.deaths,
+        this.progression.levelOf(other.id),
       ]);
     }
 
@@ -2572,6 +2678,8 @@ export class GameRoom {
         : 0,
       altitude: r2(drivenCar?.heli ? drivenCar.heli.y : player.move.y),
       parachuting: player.move.parachuting,
+      rp: this.progression.rpOf(player.id),
+      level: this.progression.levelOf(player.id),
     };
     if (mission) self.mission = mission;
     const heist = this.heists.snapshotFor(player.id, this);
@@ -2677,12 +2785,38 @@ export class GameRoom {
     return fallback;
   }
 
-  private send(player: ServerPlayer, message: ServerMessage): void {
+  send(player: ServerPlayer, message: ServerMessage): void {
     try {
       player.conn.send(JSON.stringify(message));
     } catch {
       /* connection is going away */
     }
+  }
+
+  /** Bridge for the mission/event/heist managers: grants RP and its metric. */
+  awardRp(
+    playerId: number,
+    reason: RpReason,
+    metric?:
+      | 'robberies'
+      | 'deliveries'
+      | 'heists'
+      | 'eventsWon'
+      | 'copKills'
+      | 'civilianKills'
+      | 'playerKills',
+    amount?: number,
+  ): void {
+    const player = this.players.get(playerId);
+    if (!player) return;
+    if (reason === 'bankHeist' && !this.progression.hasUnlock(player.id, 'bankHeist')) return;
+    if (reason === 'copKill' && !this.progression.consumeHourly(player.id, 'copKill')) return;
+    if (reason === 'civilianKill' && !this.progression.consumeHourly(player.id, 'civilianKill')) {
+      return;
+    }
+    this.progression.award(player, reason, amount, this);
+    if (metric) this.progression.bump(player, metric, 1, this);
+    this.progression.flushPlayer(player, this);
   }
 
   private profileOf(player: ServerPlayer) {
@@ -2697,6 +2831,8 @@ export class GameRoom {
       armor: player.armor,
       unlockedWeapons: player.loadout.unlocked,
       chips: player.chips,
+      rp: player.rp,
+      level: player.level,
     };
   }
 }

@@ -21,6 +21,7 @@ import {
 import type { VehicleType, WeatherKind } from '../../shared/config';
 import { angleLerp, damp } from '../../shared/math';
 import type { Aabb } from '../../shared/math';
+import { rpProgress } from '../../shared/achievements';
 import {
   advanceWorldTime,
   formatWorldTime,
@@ -37,6 +38,7 @@ import type {
   GangSnapshot,
   GangStateMessage,
   InputMessage,
+  ProgressionMessage,
   RosterEntry,
   SafehouseState,
   SafehouseStateMessage,
@@ -68,6 +70,7 @@ import { ChatUI } from '../ui/chat';
 import { GangUI } from '../ui/gang';
 import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
+import { ProgressionUI } from '../ui/progression';
 import { SafehouseDialogUI } from '../ui/safehouse';
 import { ShopUI } from '../ui/shop';
 import { TuneUI } from '../ui/tune';
@@ -97,6 +100,7 @@ export class Game {
   private readonly tune: TuneUI;
   private readonly gang: GangUI;
   private readonly safehouse: SafehouseDialogUI;
+  private readonly progressionUi: ProgressionUI;
   private readonly input: InputManager;
   private readonly camera = new ThirdPersonCamera();
   private readonly effects: Effects;
@@ -117,6 +121,7 @@ export class Game {
   private roster = new Map<number, RosterEntry>();
   private gangState: GangSnapshot | null = null;
   private safehouseStates: SafehouseState[] = [];
+  private progression: ProgressionMessage | null = null;
   /** Only the authoritative snapshot carries gang/mate data; keep the last frame. */
   private gangMates = new Map<number, { x: number; z: number; dead: boolean }>();
 
@@ -164,6 +169,7 @@ export class Game {
     this.input = new InputManager(this.sceneBundle.renderer.domElement, {
       onChat: () => this.openChat(),
       onGang: () => this.toggleGangPanel(),
+      onProgression: () => this.toggleProgressionPanel(),
       onLockChange: (locked) => {
         this.hud.setLockHint(!locked && !this.anyPanelOpen() && this.running);
       },
@@ -228,6 +234,13 @@ export class Game {
         this.input.requestLock();
       },
     });
+    this.progressionUi = new ProgressionUI(container, {
+      onClaim: () => this.net.sendClaimObjectives(),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
     this.hud.setStatus('Đang kết nối', 'warn');
     const storedRadio = Number(localStorage.getItem(RADIO_STORAGE_KEY));
     if (Number.isInteger(storedRadio) && storedRadio >= 0 && storedRadio < RADIO_CHANNELS.length) {
@@ -254,12 +267,14 @@ export class Game {
     this.tune.hide();
     this.gang.hide();
     this.safehouse.hide();
+    this.progressionUi.hide();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
     this.gangMates.clear();
     this.bounties = [];
     this.gangState = null;
     this.safehouseStates = [];
+    this.progression = null;
     this.selfSnapshot = null;
     this.predictor.reset(welcome.spawn.x, welcome.spawn.z, welcome.spawn.yaw);
     this.visual.set(welcome.spawn.x, 0, welcome.spawn.z);
@@ -371,6 +386,20 @@ export class Game {
     if (openPoi === null) return;
     const state = this.safehouseStates.find((entry) => entry.poi === openPoi);
     if (state) this.safehouse.sync(state, this.selfSnapshot?.money ?? 0);
+  }
+
+  handleProgression(message: ProgressionMessage): void {
+    const previousLevel = this.progression?.level ?? message.level;
+    this.progression = message;
+    this.progressionUi.sync(message);
+    for (const unlock of message.unlocked) {
+      this.hud.showUnlock('THÀNH TỰU', unlock.label, `+${unlock.rp} RP · +$${unlock.cash.toLocaleString('vi-VN')}`);
+      this.audio.achievement();
+    }
+    if (message.level > previousLevel) {
+      this.hud.showUnlock('LÊN CẤP', `CẤP ${message.level}`, 'Mở khoá nội dung mới trong panel P');
+      this.audio.levelUp();
+    }
   }
 
   handleStatus(status: NetStatus): void {
@@ -992,7 +1021,8 @@ export class Game {
       this.casino.isOpen() ||
       this.tune.isOpen() ||
       this.gang.isOpen() ||
-      this.safehouse.isOpen()
+      this.safehouse.isOpen() ||
+      this.progressionUi.isOpen()
     );
   }
 
@@ -1351,7 +1381,17 @@ export class Game {
       weatherLabel: weatherLabel(this.weather),
       weatherIcon: weatherIcon(this.weather),
       gang: self?.gang ?? null,
+      level: self?.level ?? this.progression?.level ?? 1,
+      rp: self?.rp ?? this.progression?.rp ?? 0,
+      ...this.rpBar,
     });
+  }
+
+  /** RP earned inside the current level, for the thin HUD bar. */
+  private get rpBar(): { rpInto: number; rpSpan: number } {
+    const rp = this.selfSnapshot?.rp ?? this.progression?.rp ?? 0;
+    const progress = rpProgress(rp);
+    return { rpInto: progress.into, rpSpan: progress.span };
   }
 
   private updateScoreboard(): void {
@@ -1367,6 +1407,7 @@ export class Game {
         kills: this.selfSnapshot.kills,
         deaths: this.selfSnapshot.deaths,
         self: true,
+        level: this.selfSnapshot.level,
       };
       if (this.selfSnapshot.gang) selfRow.tag = this.selfSnapshot.gang.tag;
       if (this.selfSnapshot.gang) selfRow.color = this.selfSnapshot.gang.color;
@@ -1381,6 +1422,7 @@ export class Game {
           kills: row[8],
           deaths: row[9],
           self: false,
+          level: row[10] ?? roster?.level ?? 1,
         };
         if (roster?.tag) {
           entry.tag = roster.tag;
@@ -1617,10 +1659,27 @@ export class Game {
       return;
     }
     if (this.chat.isOpen() || this.shop.isOpen() || this.safehouse.isOpen()) return;
+    if (this.progressionUi.isOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.gang.sync(this.gangState);
     this.gang.show();
+    this.hud.setLockHint(false);
+  }
+
+  private toggleProgressionPanel(): void {
+    if (!this.running) return;
+    if (this.progressionUi.isOpen()) {
+      this.progressionUi.hide();
+      return;
+    }
+    if (this.chat.isOpen() || this.shop.isOpen() || this.safehouse.isOpen() || this.gang.isOpen()) {
+      return;
+    }
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (this.progression) this.progressionUi.sync(this.progression);
+    this.progressionUi.show();
     this.hud.setLockHint(false);
   }
 
@@ -1705,6 +1764,7 @@ export class Game {
     this.tune.dispose();
     this.gang.dispose();
     this.safehouse.dispose();
+    this.progressionUi.dispose();
     this.effects.clear();
     this.net.disconnect();
     this.audio.dispose();
