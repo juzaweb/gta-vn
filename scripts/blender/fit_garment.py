@@ -21,6 +21,7 @@ import sys
 import numpy as np
 import bpy
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 
 # --------------------------------------------------------------------------
@@ -503,6 +504,171 @@ def close_front(garment_objects, body_objects, strength=0.55):
           f"{new_hi.x - new_lo.x:.3f} m")
 
 
+def raise_shoulders(garment_objects, arm, radius=0.20):
+    """Lift the sleeve caps so the fabric covers the deltoid.
+
+    The reference garment has a low, rounded shoulder line. After scaling, its
+    sleeve cap sits below the body's deltoid, leaving a bare shoulder. Vertices
+    near the shoulder joint are blended upward until the cap clears the joint.
+    """
+    for side, sign in (("Left", 1.0), ("Right", -1.0)):
+        arm_bone = arm.pose.bones.get(f"mixamorig:{side}Arm")
+        if arm_bone is None:
+            continue
+        shoulder = arm.matrix_world @ arm_bone.head
+        sh = np.array([shoulder.x, shoulder.y, shoulder.z], dtype=np.float64)
+
+        # Deltoid top sits a little above the joint; clear it with a margin.
+        target_top = shoulder.z + 0.075
+
+        best_top = -1e9
+        for obj in garment_objects:
+            if obj.type != "MESH":
+                continue
+            matrix = np.array(obj.matrix_world, dtype=np.float64)
+            linear = matrix[:3, :3]
+            origin = matrix[:3, 3]
+            coords = np.empty(len(obj.data.vertices) * 3, dtype=np.float64)
+            obj.data.vertices.foreach_get("co", coords)
+            world = coords.reshape(-1, 3) @ linear.T + origin
+            near = (np.abs(world[:, 0] - sh[0]) < 0.075) & (np.abs(world[:, 1] - sh[1]) < 0.12)
+            if near.any():
+                best_top = max(best_top, float(world[near, 2].max()))
+
+        delta = target_top - best_top
+        print(f"[fit] {side} shoulder cap top {best_top:.3f}, deltoid target "
+              f"{target_top:.3f}, lift {delta:+.3f} m")
+        if delta <= 0.002:
+            continue
+
+        for obj in garment_objects:
+            if obj.type != "MESH":
+                continue
+            matrix = np.array(obj.matrix_world, dtype=np.float64)
+            linear = matrix[:3, :3]
+            origin = matrix[:3, 3]
+            coords = np.empty(len(obj.data.vertices) * 3, dtype=np.float64)
+            obj.data.vertices.foreach_get("co", coords)
+            world = coords.reshape(-1, 3) @ linear.T + origin
+
+            # Horizontal distance from the shoulder joint: this is what decides
+            # whether a vertex belongs to the sleeve cap.
+            horizontal = np.linalg.norm(world[:, [0, 1]] - sh[[0, 1]], axis=1)
+            weight = 1.0 - smoothstep(horizontal, radius * 0.30, radius)
+            # Restrict to the sleeve: vertices outboard of the shoulder line and
+            # close to it. Without this the chest and back panels get lifted too
+            # and the jacket turns into wings.
+            outboard = np.abs(world[:, 0]) >= abs(sh[0]) * 0.42
+            near_joint = np.abs(world[:, 1] - sh[1]) < 0.09
+            weight = weight * outboard * near_joint
+            if not (weight > 1e-4).any():
+                continue
+
+            # Clamp rather than offset: raise the cap to at least the deltoid top,
+            # so the fabric actually covers the joint instead of creeping up.
+            shortfall = np.clip(target_top - world[:, 2], 0.0, None)
+            world[:, 2] += shortfall * weight
+            obj.data.vertices.foreach_set(
+                "co", ((world - origin) @ np.linalg.inv(linear).T).ravel()
+            )
+            obj.data.update()
+            obj.data.vertices.foreach_set(
+                "co", ((world - origin) @ np.linalg.inv(linear).T).ravel()
+            )
+            obj.data.update()
+
+    bpy.context.view_layer.update()
+
+    for side, sign in (("Left", 1.0), ("Right", -1.0)):
+        arm_bone = arm.pose.bones.get(f"mixamorig:{side}Arm")
+        if arm_bone is None:
+            continue
+        shoulder = arm.matrix_world @ arm_bone.head
+        sh = np.array([shoulder.x, shoulder.y, shoulder.z])
+        top = -1e9
+        for obj in garment_objects:
+            if obj.type != "MESH":
+                continue
+            matrix = np.array(obj.matrix_world, dtype=np.float64)
+            coords = np.empty(len(obj.data.vertices) * 3, dtype=np.float64)
+            obj.data.vertices.foreach_get("co", coords)
+            world = coords.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            near = (np.abs(world[:, 0] - sh[0]) < 0.06) & (np.abs(world[:, 1] - sh[1]) < 0.10)
+            if near.any():
+                top = max(top, float(world[near, 2].max()))
+        print(f"[fit] {side} cap after lift: {top:.3f} (deltoid ~{shoulder.z + 0.075:.3f})")
+
+
+def cover_shoulders(garment_objects, body_objects, arm, radius=0.22, offset=0.014):
+    """Project only the shoulder caps onto the body surface.
+
+    Lifting the cap vertically is not enough: the fabric must wrap the deltoid.
+    A global shrinkwrap tears an open-front jacket, so this projects a bounded
+    sphere around each shoulder joint and blends the result by distance.
+    """
+    body_mesh = next((o for o in body_objects if o.type == "MESH"), None)
+    if body_mesh is None:
+        print("[fit] no body mesh to project shoulders onto")
+        return
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = body_mesh.evaluated_get(depsgraph)
+    body_data = evaluated.to_mesh()
+    try:
+        body_matrix = evaluated.matrix_world
+        body_verts = [body_matrix @ v.co for v in body_data.vertices]
+        body_polys = [list(p.vertices) for p in body_data.polygons]
+    finally:
+        evaluated.to_mesh_clear()
+
+    tree = BVHTree.FromPolygons(body_verts, body_polys, all_triangles=False)
+
+    for side, sign in (("Left", 1.0), ("Right", -1.0)):
+        arm_bone = arm.pose.bones.get(f"mixamorig:{side}Arm")
+        if arm_bone is None:
+            continue
+        shoulder = arm.matrix_world @ arm_bone.head
+        sh = Vector((shoulder.x, shoulder.y, shoulder.z))
+
+        for obj in garment_objects:
+            if obj.type != "MESH":
+                continue
+            matrix = np.array(obj.matrix_world, dtype=np.float64)
+            linear = matrix[:3, :3]
+            origin = matrix[:3, 3]
+            inverse = np.linalg.inv(linear).T
+
+            coords = np.empty(len(obj.data.vertices) * 3, dtype=np.float64)
+            obj.data.vertices.foreach_get("co", coords)
+            world = coords.reshape(-1, 3) @ linear.T + origin
+
+            moved = 0
+            for index in range(len(world)):
+                point = Vector(world[index])
+                distance = (point - sh).length
+                if distance > radius:
+                    continue
+                weight = 1.0 - smoothstep(np.array([distance]), radius * 0.30, radius)
+                if weight[0] <= 1e-4:
+                    continue
+
+                location, normal, _, _ = tree.find_nearest(point)
+                if location is None:
+                    continue
+                target = location + normal * offset
+                world[index] += (np.array(target) - world[index]) * weight[0]
+                moved += 1
+
+            if moved:
+                obj.data.vertices.foreach_set(
+                    "co", ((world - origin) @ inverse).ravel()
+                )
+                obj.data.update()
+                print(f"[fit] projected {moved} {side} shoulder vertices onto the body")
+
+    bpy.context.view_layer.update()
+
+
 def anchor_collar(garment_objects, arm):
     """Slide the garment up/down so its collar sits at the base of the neck."""
     neck_bone = arm.pose.bones.get("mixamorig:Neck")
@@ -676,6 +842,12 @@ def main():
     parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--no-weights", action="store_true")
     parser.add_argument(
+        "--cover-shoulders",
+        action="store_true",
+        help="UNSAFE: projecting caps onto the body punches holes in the fabric. "
+             "The mesh is missing the shoulder coverage to begin with.",
+    )
+    parser.add_argument(
         "--close-front",
         type=float,
         default=0.0,
@@ -719,6 +891,9 @@ def main():
         if args.close_front:
             close_front(garment_objects, body_objects, args.close_front)
         retarget_sleeves(garment_objects, arm)
+        raise_shoulders(garment_objects, arm)
+        if args.cover_shoulders:
+            cover_shoulders(garment_objects, body_objects, arm)
         anchor_collar(garment_objects, arm)
 
     if not args.no_weights:
