@@ -106,11 +106,12 @@ describe('C1: the void is not walkable ground', () => {
 
 describe('R2: a roof at negative ground does not snap the player up', () => {
   it('ignores a roof overhead when the feet are on negative terrain', () => {
-    // Base at -9.45, roof top at -9.1 (a 0.35 m ledge). Standing on the ground
-    // *beside* the footprint must not teleport onto the roof.
-    const roof = makeAabb(0, 0, 10, 10, 0.35, -9.45);
+    // Base at -9.45 with a 4.4 m roof (top -5.05). Standing 0.3 m outside the
+    // footprint must not teleport onto the roof: the old `max(feetY, 0)` would
+    // treat the roof as a 0.35 m step and lift the player ~4.4 m.
+    const roof = makeAabb(0, 0, 10, 10, 4.4, -9.45);
     const world = flatWorld([roof], () => -9.45);
-    const state = createPlayerState(12, 0, 0, -9.45);
+    const state = createPlayerState(5.3, 0, 0, -9.45);
     for (let i = 0; i < 30; i++) stepPlayer(state, footInput(), world);
     expect(state.y).toBeCloseTo(-9.45, 5);
     expect(state.onGround).toBe(true);
