@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -689,4 +689,65 @@ export const RATE_LIMITS = {
   simBudgetMax: 2,
   joinTimeoutMs: 10000,
   heartbeatMs: 15000,
+} as const;
+
+export const PROGRESSION = {
+  maxLevel: 100,
+  /** RP needed to go from level n to n+1 grows linearly then flattens. */
+  rpBase: 120,
+  rpPerLevel: 45,
+  /** Cash reward for reaching a level: base + level * perLevel. */
+  levelCashBase: 150,
+  levelCashPerLevel: 40,
+  /** Daily objectives: how many per day and the completion bonus. */
+  dailyCount: 3,
+  dailyBonusRp: 900,
+  dailyBonusCash: 1200,
+  /** Rolling window that counts toward the "per hour" anti-farm caps. */
+  sessionWindowSec: 3600,
+} as const;
+
+/** RP awarded per action. Every value is a small, tunable number. */
+export const RP_REWARDS = {
+  playerKill: 35,
+  copKill: 25,
+  civilianKill: 6,
+  robbery: 120,
+  delivery: 140,
+  freemodeArmoredTruck: 180,
+  freemodeRaceFinish: [160, 90, 45] as readonly number[],
+  freemodeTurfTop: [200, 100] as readonly number[],
+  bankHeistComplete: 900,
+  bankHeistBag: 45,
+  evadeWanted: 30,
+  tunePurchase: 20,
+  safehousePurchase: 60,
+  gangCreate: 80,
+  heliDistancePerKm: 25,
+  driveDistancePerKm: 8,
+} as const;
+
+export const UNLOCKS = {
+  /** Level required before a feature is usable at all. */
+  bankHeist: 10,
+  helicopter: 4,
+  grenade: 6,
+  customs: 8,
+} as const;
+
+/** Cosmetic/skin unlocks by level, purely visual. */
+export const LEVEL_SKIN_UNLOCKS: readonly number[] = [3, 7, 12, 20, 30, 45, 60, 80, 100];
+
+/** Hourly caps that stop mindless kill farming from printing RP. */
+export const RP_HOURLY_CAPS = {
+  copKill: 40,
+  civilianKill: 40,
+  playerKill: 80,
+} as const;
+
+/** A drive only earns RP while it is actually moving forward. */
+export const RP_DISTANCE = {
+  minSpeed: 3,
+  driveKmPerHourCap: 60,
+  heliKmPerHourCap: 60,
 } as const;

@@ -111,6 +111,14 @@ export interface SafehouseMessage {
   poi: number;
 }
 
+export type ObjectiveAction = 'claim';
+
+/** Client request to claim the completed daily objective bonus. */
+export interface ObjectivesMessage {
+  t: 'objectives';
+  action: ObjectiveAction;
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -123,9 +131,11 @@ export type ClientMessage =
   | ShopMessage
   | TuneMessage
   | GangMessage
-  | SafehouseMessage;
+  | SafehouseMessage
+  | ObjectivesMessage;
 
 export type PlayerRow = [
+  number,
   number,
   number,
   number,
@@ -254,6 +264,10 @@ export interface SelfSnapshot {
   altitude: number;
   /** True while the canopy is open and the fall speed is clamped. */
   parachuting: boolean;
+  /** Lifetime reputation points, the source of truth for the level. */
+  rp: number;
+  /** Level derived from `rp`, `1..PROGRESSION.maxLevel`. */
+  level: number;
   mission?: MissionSnapshot;
   gang?: GangBadge;
   /** Active bank heist state, only sent to participants. */
@@ -306,6 +320,43 @@ export interface SafehouseStateMessage {
   states: SafehouseState[];
 }
 
+/** One daily objective as shown in the progression panel and HUD toast. */
+export interface DailyObjectiveEntry {
+  id: string;
+  label: string;
+  target: number;
+  progress: number;
+}
+
+export interface AchievementUnlockedEntry {
+  id: string;
+  label: string;
+  rp: number;
+  cash: number;
+  /** Lifetime counter value that satisfied the achievement. */
+  progress?: number;
+  /** Target the counter had to reach. */
+  target?: number;
+}
+
+/**
+ * Pushed only when RP, an achievement or a daily objective changes, so the
+ * client can toast without polling. Never part of the snapshot.
+ */
+export interface ProgressionMessage {
+  t: 'progression';
+  rp: number;
+  level: number;
+  /** Achievements unlocked in this update, so the client can toast them. */
+  unlocked: AchievementUnlockedEntry[];
+  daily: DailyObjectiveEntry[];
+  dailyClaimed: boolean;
+  /** Lifetime counters for the achievement tab. */
+  counters: Record<string, number>;
+  /** Every achievement id already unlocked, for the panel list. */
+  unlockedIds: string[];
+}
+
 export type GameEvent =
   | { k: 'shot'; id: number; w: number; ox: number; oy: number; oz: number; ex: number; ey: number; ez: number }
   | { k: 'hit'; id: number; target: number; dmg: number }
@@ -350,6 +401,8 @@ export interface RosterEntry {
   name: string;
   skin: number;
   hp: number;
+  /** Level derived from RP, shown on the scoreboard. */
+  level?: number;
   tag?: string;
   color?: number;
 }
@@ -402,7 +455,8 @@ export type ServerMessage =
   | PongMessage
   | ErrorMessage
   | GangStateMessage
-  | SafehouseStateMessage;
+  | SafehouseStateMessage
+  | ProgressionMessage;
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
@@ -608,6 +662,10 @@ export function parseClientMessage(raw: string): ParseResult {
       }
       return { ok: true, msg: { t: 'safehouse', action: msg.action, poi: msg.poi } };
     }
+    case 'objectives': {
+      if (msg.action !== 'claim') return { ok: false, error: 'invalid-objectives-action' };
+      return { ok: true, msg: { t: 'objectives', action: 'claim' } };
+    }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };
       return { ok: true, msg: { t: 'ping', ts: msg.ts } };
@@ -670,5 +728,46 @@ export function isValidBountySnapshot(value: unknown): value is BountySnapshot {
   if (!isInt(s.amount) || s.amount < 1) return false;
   if (!isNum(s.timeLeft) || s.timeLeft < 0) return false;
   if (s.mine !== undefined && !isBool(s.mine)) return false;
+  return true;
+}
+
+export function isValidProgressionMessage(value: unknown): value is ProgressionMessage {
+  const s = obj(value);
+  if (!s) return false;
+  if (!isInt(s.rp) || s.rp < 0) return false;
+  if (!isInt(s.level) || s.level < 1) return false;
+  if (!isBool(s.dailyClaimed)) return false;
+  if (!Array.isArray(s.unlocked) || !Array.isArray(s.daily)) return false;
+  if (!Array.isArray(s.unlockedIds)) return false;
+
+  for (const entry of s.unlocked) {
+    const item = obj(entry);
+    if (!item) return false;
+    if (typeof item.id !== 'string' || item.id.length === 0) return false;
+    if (typeof item.label !== 'string' || item.label.length === 0) return false;
+    if (!isInt(item.rp) || item.rp < 0) return false;
+    if (!isInt(item.cash) || item.cash < 0) return false;
+    if (item.progress !== undefined && (!isNum(item.progress) || item.progress < 0)) return false;
+    if (item.target !== undefined && (!isNum(item.target) || item.target < 1)) return false;
+  }
+
+  for (const entry of s.daily) {
+    const item = obj(entry);
+    if (!item) return false;
+    if (typeof item.id !== 'string' || item.id.length === 0) return false;
+    if (typeof item.label !== 'string' || item.label.length === 0) return false;
+    if (!isNum(item.target) || item.target < 1) return false;
+    if (!isNum(item.progress) || item.progress < 0) return false;
+  }
+
+  for (const id of s.unlockedIds) {
+    if (typeof id !== 'string' || id.length === 0) return false;
+  }
+
+  const counters = obj(s.counters);
+  if (!counters) return false;
+  for (const key of Object.keys(counters)) {
+    if (!isNum(counters[key]) || (counters[key] as number) < 0) return false;
+  }
   return true;
 }

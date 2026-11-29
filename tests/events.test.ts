@@ -7,6 +7,7 @@ import { generateRaceCheckpoints, pickTurfZone } from '../server/events';
 import { ProfileStore } from '../server/persistence';
 import { GameRoom } from '../server/room';
 import type { PlayerConnection } from '../server/room';
+import { seedMaxProgression } from './support/progression';
 
 function fakeConn(): PlayerConnection {
   return { send: () => {}, close: () => {} };
@@ -60,6 +61,8 @@ describe('FreemodeEventManager gameplay', () => {
     const store = new ProfileStore(':memory:');
     let clock = 1000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, 'tokentest_1111');
+    seedMaxProgression(store, 'tokentest_2222');
     const p1 = room.addPlayer(fakeConn(), 'tokentest_1111', 'Alpha');
     const p2 = room.addPlayer(fakeConn(), 'tokentest_2222', 'Bravo');
 
@@ -105,6 +108,7 @@ describe('FreemodeEventManager gameplay', () => {
     const store = new ProfileStore(':memory:');
     let clock = 2000;
     const room = new GameRoom(store, () => clock);
+    seedMaxProgression(store, 'tokentest_3333');
     const p1 = room.addPlayer(fakeConn(), 'tokentest_3333', 'Heist');
 
     room.freemodeEvents.startEvent('armored_truck', room, true);

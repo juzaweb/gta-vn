@@ -39,6 +39,13 @@ export interface PoliceRoomBridge {
   events: GameEvent[];
   allocateVehicleId(): number;
   damageFromCop(copId: number, victim: ServerPlayer, amount: number, weapon: number): void;
+  /** Optional progression hook, absent until the reputation system is wired. */
+  awardRp?(
+    playerId: number,
+    reason: 'copKill',
+    metric?: 'copKills',
+    amount?: number,
+  ): void;
 }
 
 function r2(value: number): number {
@@ -173,6 +180,7 @@ export class PoliceManager {
     killer.evading = false;
     killer.evadeTimer = POLICE.evadeBaseSec + killer.wanted * POLICE.evadePerStarSec;
     room.events.push({ k: 'kill', id: killer.id, target: -cop.id, weapon });
+    room.awardRp?.(killer.id, 'copKill', 'copKills');
   }
 
   rowsFor(px: number, pz: number): PoliceRow[] {

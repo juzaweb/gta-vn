@@ -14,6 +14,23 @@ export interface StoredProfile {
   yaw: number;
   armor: number;
   unlockedWeapons: number;
+  rp: number;
+  level: number;
+}
+
+/** Lifetime achievement counters, keyed by metric name. */
+export interface StoredProgression {
+  token: string;
+  rp: number;
+  level: number;
+  counters: Record<string, number>;
+}
+
+export interface StoredDaily {
+  token: string;
+  day: string;
+  progress: Record<string, number>;
+  claimed: boolean;
 }
 
 export interface StoredGang {
@@ -47,6 +64,19 @@ interface ProfileRow {
   yaw: number;
   armor: number;
   unlocked_weapons: number;
+  rp: number;
+  level: number;
+}
+
+interface ProgressionRow {
+  rp: number;
+  level: number;
+  counters: string;
+}
+
+interface DailyRow {
+  progress: string;
+  claimed: number;
 }
 
 interface GangTableRow {
@@ -73,6 +103,22 @@ interface SafehouseTableRow {
 
 interface ColumnInfo {
   name: string;
+}
+
+/** Parses a JSON counter blob, ignoring corrupt or non-numeric values. */
+function parseCounterJson(raw: string): Record<string, number> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 export class ProfileStore {
@@ -119,6 +165,27 @@ export class ProfileStore {
         updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_gang_members_gang ON gang_members(gang_id);
+      CREATE TABLE IF NOT EXISTS progression (
+        token TEXT PRIMARY KEY,
+        rp INTEGER NOT NULL DEFAULT 0,
+        level INTEGER NOT NULL DEFAULT 1,
+        counters TEXT NOT NULL DEFAULT '{}',
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS achievements (
+        token TEXT NOT NULL,
+        achievement_id TEXT NOT NULL,
+        unlocked_at INTEGER NOT NULL,
+        PRIMARY KEY (token, achievement_id)
+      );
+      CREATE TABLE IF NOT EXISTS daily_objectives (
+        token TEXT NOT NULL,
+        day TEXT NOT NULL,
+        progress TEXT NOT NULL DEFAULT '{}',
+        claimed INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (token, day)
+      );
     `);
     this.migrateColumns();
   }
@@ -134,12 +201,18 @@ export class ProfileStore {
         `ALTER TABLE players ADD COLUMN unlocked_weapons INTEGER NOT NULL DEFAULT ${DEFAULT_UNLOCKED_WEAPONS}`,
       );
     }
+    if (!names.has('rp')) {
+      this.db.exec('ALTER TABLE players ADD COLUMN rp INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!names.has('level')) {
+      this.db.exec('ALTER TABLE players ADD COLUMN level INTEGER NOT NULL DEFAULT 1');
+    }
   }
 
   load(token: string, name: string): StoredProfile {
     const row = this.db
       .prepare(
-        'SELECT name, money, skin, x, z, yaw, armor, unlocked_weapons FROM players WHERE token = ?',
+        'SELECT name, money, skin, x, z, yaw, armor, unlocked_weapons, rp, level FROM players WHERE token = ?',
       )
       .get(token) as ProfileRow | undefined;
     if (row) {
@@ -153,6 +226,8 @@ export class ProfileStore {
         yaw: row.yaw,
         armor: Math.max(0, Math.min(PLAYER.maxArmor, row.armor ?? 0)),
         unlockedWeapons: (row.unlocked_weapons ?? DEFAULT_UNLOCKED_WEAPONS) | DEFAULT_UNLOCKED_WEAPONS,
+        rp: Math.max(0, Math.round(row.rp ?? 0)),
+        level: Math.max(1, Math.round(row.level ?? 1)),
       };
     }
     const now = Date.now();
@@ -166,11 +241,13 @@ export class ProfileStore {
       yaw: 0,
       armor: 0,
       unlockedWeapons: DEFAULT_UNLOCKED_WEAPONS,
+      rp: 0,
+      level: 1,
     };
     this.db
       .prepare(
-        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, rp, level, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         token,
@@ -182,6 +259,8 @@ export class ProfileStore {
         profile.yaw,
         profile.armor,
         profile.unlockedWeapons,
+        profile.rp,
+        profile.level,
         now,
         now,
       );
@@ -191,8 +270,8 @@ export class ProfileStore {
   save(profile: StoredProfile): void {
     this.db
       .prepare(
-        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, rp, level, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET
            name = excluded.name,
            money = excluded.money,
@@ -202,6 +281,8 @@ export class ProfileStore {
            yaw = excluded.yaw,
            armor = excluded.armor,
            unlocked_weapons = excluded.unlocked_weapons,
+           rp = excluded.rp,
+           level = excluded.level,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -214,6 +295,8 @@ export class ProfileStore {
         profile.yaw,
         Math.round(profile.armor),
         profile.unlockedWeapons | DEFAULT_UNLOCKED_WEAPONS,
+        Math.max(0, Math.round(profile.rp)),
+        Math.max(1, Math.round(profile.level)),
         Date.now(),
         Date.now(),
       );
@@ -420,6 +503,83 @@ export class ProfileStore {
          WHERE poi_id = ? AND owner_token = ?`,
       )
       .run(type, color, Date.now(), poiId, ownerToken);
+  }
+
+  loadProgression(token: string): StoredProgression {
+    const row = this.db
+      .prepare('SELECT rp, level, counters FROM progression WHERE token = ?')
+      .get(token) as ProgressionRow | undefined;
+    if (!row) return { token, rp: 0, level: 1, counters: {} };
+    return {
+      token,
+      rp: Math.max(0, Math.round(row.rp ?? 0)),
+      level: Math.max(1, Math.round(row.level ?? 1)),
+      counters: parseCounterJson(row.counters),
+    };
+  }
+
+  saveProgression(entry: StoredProgression): void {
+    this.db
+      .prepare(
+        `INSERT INTO progression (token, rp, level, counters, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET
+           rp = excluded.rp,
+           level = excluded.level,
+           counters = excluded.counters,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        entry.token,
+        Math.max(0, Math.round(entry.rp)),
+        Math.max(1, Math.round(entry.level)),
+        JSON.stringify(entry.counters),
+        Date.now(),
+      );
+  }
+
+  /** Records an achievement unlock; returns false when it was already stored. */
+  unlockAchievement(token: string, achievementId: string): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO achievements (token, achievement_id, unlocked_at)
+         VALUES (?, ?, ?)`,
+      )
+      .run(token, achievementId, Date.now());
+    return Number(result.changes) > 0;
+  }
+
+  listAchievements(token: string): string[] {
+    const rows = this.db
+      .prepare('SELECT achievement_id FROM achievements WHERE token = ? ORDER BY unlocked_at')
+      .all(token) as unknown as Array<{ achievement_id: string }>;
+    return rows.map((row) => row.achievement_id);
+  }
+
+  loadDaily(token: string, day: string): StoredDaily {
+    const row = this.db
+      .prepare('SELECT progress, claimed FROM daily_objectives WHERE token = ? AND day = ?')
+      .get(token, day) as DailyRow | undefined;
+    if (!row) return { token, day, progress: {}, claimed: false };
+    return {
+      token,
+      day,
+      progress: parseCounterJson(row.progress),
+      claimed: Number(row.claimed ?? 0) !== 0,
+    };
+  }
+
+  saveDaily(entry: StoredDaily): void {
+    this.db
+      .prepare(
+        `INSERT INTO daily_objectives (token, day, progress, claimed, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(token, day) DO UPDATE SET
+           progress = excluded.progress,
+           claimed = excluded.claimed,
+           updated_at = excluded.updated_at`,
+      )
+      .run(entry.token, entry.day, JSON.stringify(entry.progress), entry.claimed ? 1 : 0, Date.now());
   }
 
   private renameMember(token: string, name: string): void {

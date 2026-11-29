@@ -37,6 +37,13 @@ export interface CivilianRoomBridge {
   players: Map<number, ServerPlayer>;
   events: GameEvent[];
   addWanted(player: ServerPlayer, minStars: number, increment: boolean): void;
+  /** Optional progression hook, absent until the reputation system is wired. */
+  awardRp?(
+    playerId: number,
+    reason: 'civilianKill',
+    metric?: 'civilianKills',
+    amount?: number,
+  ): void;
 }
 
 function r2(value: number): number {
@@ -222,6 +229,7 @@ export class CivilianManager {
         target: -(CIVILIAN_ID_OFFSET + civ.id),
         weapon,
       });
+      room.awardRp?.(attacker.id, 'civilianKill', 'civilianKills');
     }
   }
 

@@ -779,8 +779,10 @@ body {
 
 .hud-scoreboard th:nth-child(2),
 .hud-scoreboard th:nth-child(3),
+.hud-scoreboard th:nth-child(4),
 .hud-scoreboard td:nth-child(2),
-.hud-scoreboard td:nth-child(3) {
+.hud-scoreboard td:nth-child(3),
+.hud-scoreboard td:nth-child(4) {
   text-align: right;
   width: 90px;
 }
@@ -1783,6 +1785,353 @@ body {
 
 @media (max-width: 640px) {
   .gang-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Reputation: HUD badge, RP bar, unlock banner, scoreboard ── */
+.hud-level {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #ffd166, #c9962b);
+  color: #1a1408;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.hud-rp {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(8, 12, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.hud-rp-fill {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #ffd166, #f0b429);
+  transition: width 0.25s ease;
+}
+
+.hud-unlock {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.94);
+  min-width: 300px;
+  padding: 16px 30px;
+  border-radius: 14px;
+  text-align: center;
+  background: rgba(12, 16, 22, 0.94);
+  border: 1px solid rgba(255, 209, 102, 0.75);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.hud-unlock.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.hud-unlock-kicker {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #ffd166;
+}
+
+.hud-unlock-title {
+  margin-top: 4px;
+  font-family: Impact, 'Arial Black', system-ui, sans-serif;
+  font-size: 30px;
+  letter-spacing: 0.02em;
+  color: #fff4d6;
+}
+
+.hud-unlock-meta {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: rgba(224, 232, 242, 0.85);
+}
+
+.hud-scoreboard td.score-level {
+  color: #ffd166;
+  font-weight: 800;
+}
+
+/* ── Reputation panel ── */
+.progression-overlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 9, 14, 0.62);
+  backdrop-filter: blur(4px);
+  z-index: 43;
+  pointer-events: auto;
+}
+
+.progression-overlay.visible {
+  display: flex;
+}
+
+.progression-card {
+  width: min(640px, 94vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 20, 28, 0.97);
+  border: 1px solid rgba(255, 209, 102, 0.5);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+  color: #eef2f7;
+}
+
+.progression-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.progression-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #ffd166;
+}
+
+.progression-sub {
+  font-size: 11px;
+  color: rgba(200, 209, 219, 0.7);
+  margin-top: 2px;
+}
+
+.progression-summary {
+  font-size: 16px;
+  font-weight: 800;
+  color: #9fe6b0;
+  white-space: nowrap;
+}
+
+.progression-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.progression-tab {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.progression-tab.active {
+  background: rgba(255, 209, 102, 0.16);
+  border-color: rgba(255, 209, 102, 0.6);
+  color: #ffd166;
+}
+
+.progression-panel {
+  display: none;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.progression-panel.active {
+  display: block;
+}
+
+.progression-level-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.progression-level-badge {
+  font-family: Impact, 'Arial Black', system-ui, sans-serif;
+  font-size: 24px;
+  letter-spacing: 0.04em;
+  color: #ffd166;
+}
+
+.progression-level-rp {
+  font-size: 13px;
+  color: #cdd7e3;
+}
+
+.progression-bar,
+.achievement-bar,
+.daily-bar {
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progression-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ffd166, #f0b429);
+  transition: width 0.2s ease;
+}
+
+.progression-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(200, 209, 219, 0.75);
+}
+
+.progression-section-title {
+  margin: 14px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.progression-milestones {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.progression-milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+}
+
+.progression-milestone b {
+  color: #ffd166;
+}
+
+.progression-milestone span {
+  color: #cdd7e3;
+}
+
+.progression-achievement-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.achievement {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.achievement.done {
+  border-color: rgba(255, 209, 102, 0.55);
+  background: rgba(255, 209, 102, 0.08);
+}
+
+.achievement-main,
+.daily-main {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.achievement-main b,
+.daily-main b {
+  font-weight: 700;
+}
+
+.achievement-main span,
+.daily-main span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.achievement-fill,
+.daily-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #56d98a, #2fae66);
+  transition: width 0.2s ease;
+}
+
+.daily-objective.done .daily-fill {
+  background: linear-gradient(90deg, #ffd166, #f0b429);
+}
+
+.achievement-reward {
+  margin-top: 6px;
+  font-size: 11px;
+  color: rgba(200, 209, 219, 0.7);
+}
+
+.achievement.done .achievement-reward {
+  color: #9fe6b0;
+}
+
+.progression-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.daily-objective {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.progression-claim {
+  margin-top: 14px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 209, 102, 0.6);
+  background: linear-gradient(180deg, #ffd166, #d6a233);
+  color: #1a1408;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.progression-claim:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .progression-milestones,
+  .progression-achievement-list {
     grid-template-columns: 1fr;
   }
 }

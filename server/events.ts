@@ -1,5 +1,5 @@
 import type { CityLayout } from '../shared/city';
-import { FREEMODE_EVENTS, VEHICLES } from '../shared/config';
+import { FREEMODE_EVENTS, RP_REWARDS, VEHICLES } from '../shared/config';
 import { clamp, dist2XZ, wrapAngle } from '../shared/math';
 import type { FreemodeEventKind, FreemodeEventState } from '../shared/protocol';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
@@ -14,6 +14,13 @@ export interface EventRoomBridge {
   awardMoney(player: ServerPlayer, amount: number): void;
   broadcastEventMsg(text: string, tone?: 'ok' | 'warn' | 'bad'): void;
   notify(playerId: number, text: string, tone?: 'ok' | 'warn' | 'bad'): void;
+  /** Optional progression hook, absent until the reputation system is wired. */
+  awardRp?(
+    playerId: number,
+    reason: 'freemodeEvent',
+    metric?: 'eventsWon',
+    amount?: number,
+  ): void;
 }
 
 const DIR_YAWS = [0, -Math.PI / 2, Math.PI, Math.PI / 2] as const;
@@ -411,6 +418,7 @@ export class FreemodeEventManager {
         const assistShare = totalReward - killerShare;
         room.awardMoney(killer, killerShare);
         room.awardMoney(topOther, assistShare);
+        room.awardRp?.(killer.id, 'freemodeEvent', 'eventsWon', RP_REWARDS.freemodeArmoredTruck);
         room.addWanted(killer, wantedStars, false);
         room.broadcastEventMsg(
           `[Sự kiện] ${killer.name} phá hủy Xe Bọc Thép (+$${killerShare}), ${topOther.name} hỗ trợ (+$${assistShare})!`,
@@ -418,6 +426,7 @@ export class FreemodeEventManager {
         );
       } else {
         room.awardMoney(killer, totalReward);
+        room.awardRp?.(killer.id, 'freemodeEvent', 'eventsWon', RP_REWARDS.freemodeArmoredTruck);
         room.addWanted(killer, wantedStars, false);
         room.broadcastEventMsg(
           `[Sự kiện] ${killer.name} cướp trọn Xe Bọc Thép: +$${totalReward}!`,
@@ -445,6 +454,7 @@ export class FreemodeEventManager {
           if (!player) continue;
           const prize = rewards[i];
           room.awardMoney(player, prize);
+          room.awardRp?.(player.id, 'freemodeEvent', 'eventsWon', RP_REWARDS.freemodeRaceFinish[i] ?? RP_REWARDS.freemodeRaceFinish.at(-1) ?? 0);
           winners.push(`#${i + 1} ${player.name} (+$${prize})`);
         }
         room.broadcastEventMsg(`[Sự kiện] Kết quả Đua: ${winners.join(' • ')}`, 'ok');
@@ -463,6 +473,7 @@ export class FreemodeEventManager {
           if (!player) continue;
           const prize = rewards[i];
           room.awardMoney(player, prize);
+          room.awardRp?.(player.id, 'freemodeEvent', 'eventsWon', RP_REWARDS.freemodeTurfTop[i] ?? 0);
           winners.push(`#${i + 1} ${player.name} (${Math.floor(ranked[i][1])}đ, +$${prize})`);
         }
         room.broadcastEventMsg(`[Sự kiện] Chiếm Vùng: ${winners.join(' • ')}`, 'ok');

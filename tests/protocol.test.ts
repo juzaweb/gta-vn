@@ -3,6 +3,7 @@ import { NEON_COLORS } from '../shared/config';
 import {
   isValidBountySnapshot,
   isValidHeistSnapshot,
+  isValidProgressionMessage,
   parseClientMessage,
   sanitizeChat,
   sanitizeGangTag,
@@ -305,8 +306,45 @@ describe('bounty snapshot validation', () => {
   });
 });
 
-describe('sanitizers', () => {
-  it('collapses whitespace and trims names', () => {
+describe('progression message validation', () => {
+  const valid = {
+    t: 'progression',
+    rp: 1234,
+    level: 7,
+    unlocked: [{ id: 'kill_10', label: 'Tay Súng Mới', rp: 150, cash: 300, progress: 10, target: 10 }],
+    daily: [{ id: '2026-11-28:dayCopKills', label: 'Hạ 5 cảnh sát', target: 5, progress: 2 }],
+    dailyClaimed: false,
+    counters: { playerKills: 10, copKills: 3 },
+    unlockedIds: ['kill_10'],
+  };
+
+  it('accepts a well-formed progression message', () => {
+    expect(isValidProgressionMessage(valid)).toBe(true);
+    expect(isValidProgressionMessage({ ...valid, unlocked: [], unlockedIds: [] })).toBe(true);
+  });
+
+  it('rejects malformed progression messages', () => {
+    expect(isValidProgressionMessage(null)).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, rp: -1 })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, rp: 1.5 })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, level: 0 })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, dailyClaimed: 'no' })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, unlocked: [{ id: 'x' }] })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, daily: [{ id: '', label: 'x', target: 1, progress: 0 }] })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, daily: [{ id: 'a', label: 'x', target: 0, progress: 0 }] })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, counters: { playerKills: -2 } })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, counters: { playerKills: 'ten' } })).toBe(false);
+    expect(isValidProgressionMessage({ ...valid, unlockedIds: [42] })).toBe(false);
+  });
+
+  it('accepts the objectives claim client message and rejects bad actions', () => {
+    const claim = parseClientMessage(JSON.stringify({ t: 'objectives', action: 'claim' }));
+    expect(claim.ok).toBe(true);
+    expect(parseClientMessage(JSON.stringify({ t: 'objectives', action: 'reset' })).ok).toBe(false);
+  });
+});
+
+describe('sanitizers', () => {  it('collapses whitespace and trims names', () => {
     expect(sanitizeName('  Trần   Minh  ')).toBe('Trần Minh');
     expect(sanitizeName('ab')).toBe('ab');
     expect(sanitizeName('a')).toBeNull();
