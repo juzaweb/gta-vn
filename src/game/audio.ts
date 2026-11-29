@@ -608,6 +608,31 @@ export class GameAudio {
     window.setTimeout(() => this.tone(400, 300, 0.2, 0.15, 'square'), 170);
   }
 
+  /** Short clink when chips are bought or cashed out. */
+  chip(): void {
+    this.tone(1046, 1568, 0.06, 0.12, 'square');
+    window.setTimeout(() => this.tone(1568, 2093, 0.05, 0.08, 'sine'), 55);
+  }
+
+  /** Reel whirr while the client animates a spin. */
+  slotSpin(): void {
+    this.noiseBurst(0.4, 1900, 2.4, 0.13, 'bandpass');
+    this.tone(280, 620, 0.38, 0.05, 'triangle');
+  }
+
+  /** Rising jackpot arpeggio on a winning spin. */
+  slotWin(): void {
+    this.tone(660, 880, 0.1, 0.16, 'triangle');
+    window.setTimeout(() => this.tone(880, 1174, 0.1, 0.16, 'triangle'), 90);
+    window.setTimeout(() => this.tone(1174, 1568, 0.18, 0.17, 'triangle'), 180);
+  }
+
+  /** Dull two-note thud when a spin misses. */
+  slotLose(): void {
+    this.tone(320, 190, 0.18, 0.14, 'sawtooth');
+    window.setTimeout(() => this.tone(190, 120, 0.22, 0.12, 'sawtooth'), 150);
+  }
+
   /**
    * Rotor chop of the nearest airframe. `volume` is `0..1`, `0` silences it;
    * the LFO and the filter open up with a spooled engine.

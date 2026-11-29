@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { DEFAULT_UNLOCKED_WEAPONS, PLAYER, SKIN_COLORS } from '../shared/config';
+import { CASINO, DEFAULT_UNLOCKED_WEAPONS, PLAYER, SKIN_COLORS } from '../shared/config';
 import { hashString } from '../shared/rng';
 
 export interface StoredProfile {
@@ -14,6 +14,7 @@ export interface StoredProfile {
   yaw: number;
   armor: number;
   unlockedWeapons: number;
+  chips: number;
 }
 
 export interface StoredGang {
@@ -47,6 +48,7 @@ interface ProfileRow {
   yaw: number;
   armor: number;
   unlocked_weapons: number;
+  chips: number;
 }
 
 interface GangTableRow {
@@ -94,6 +96,7 @@ export class ProfileStore {
         yaw REAL NOT NULL DEFAULT 0,
         armor INTEGER NOT NULL DEFAULT 0,
         unlocked_weapons INTEGER NOT NULL DEFAULT ${DEFAULT_UNLOCKED_WEAPONS},
+        chips INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -134,12 +137,15 @@ export class ProfileStore {
         `ALTER TABLE players ADD COLUMN unlocked_weapons INTEGER NOT NULL DEFAULT ${DEFAULT_UNLOCKED_WEAPONS}`,
       );
     }
+    if (!names.has('chips')) {
+      this.db.exec('ALTER TABLE players ADD COLUMN chips INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   load(token: string, name: string): StoredProfile {
     const row = this.db
       .prepare(
-        'SELECT name, money, skin, x, z, yaw, armor, unlocked_weapons FROM players WHERE token = ?',
+        'SELECT name, money, skin, x, z, yaw, armor, unlocked_weapons, chips FROM players WHERE token = ?',
       )
       .get(token) as ProfileRow | undefined;
     if (row) {
@@ -153,6 +159,7 @@ export class ProfileStore {
         yaw: row.yaw,
         armor: Math.max(0, Math.min(PLAYER.maxArmor, row.armor ?? 0)),
         unlockedWeapons: (row.unlocked_weapons ?? DEFAULT_UNLOCKED_WEAPONS) | DEFAULT_UNLOCKED_WEAPONS,
+        chips: Math.max(0, Math.min(CASINO.maxChips, row.chips ?? 0)),
       };
     }
     const now = Date.now();
@@ -166,11 +173,12 @@ export class ProfileStore {
       yaw: 0,
       armor: 0,
       unlockedWeapons: DEFAULT_UNLOCKED_WEAPONS,
+      chips: 0,
     };
     this.db
       .prepare(
-        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, chips, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         token,
@@ -182,6 +190,7 @@ export class ProfileStore {
         profile.yaw,
         profile.armor,
         profile.unlockedWeapons,
+        profile.chips,
         now,
         now,
       );
@@ -191,8 +200,8 @@ export class ProfileStore {
   save(profile: StoredProfile): void {
     this.db
       .prepare(
-        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO players (token, name, money, skin, x, z, yaw, armor, unlocked_weapons, chips, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET
            name = excluded.name,
            money = excluded.money,
@@ -202,6 +211,7 @@ export class ProfileStore {
            yaw = excluded.yaw,
            armor = excluded.armor,
            unlocked_weapons = excluded.unlocked_weapons,
+           chips = excluded.chips,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -214,6 +224,7 @@ export class ProfileStore {
         profile.yaw,
         Math.round(profile.armor),
         profile.unlockedWeapons | DEFAULT_UNLOCKED_WEAPONS,
+        Math.max(0, Math.min(CASINO.maxChips, Math.round(profile.chips))),
         Date.now(),
         Date.now(),
       );

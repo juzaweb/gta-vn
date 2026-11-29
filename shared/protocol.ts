@@ -1,4 +1,5 @@
 import {
+  CASINO,
   CHAT_MAX_LENGTH,
   GANG_TAG_MAX,
   GANG_TAG_MIN,
@@ -111,6 +112,19 @@ export interface SafehouseMessage {
   poi: number;
 }
 
+export type CasinoAction = 'buy' | 'cashout' | 'slots' | 'redblack';
+
+export interface CasinoMessage {
+  t: 'casino';
+  action: CasinoAction;
+  /** Chips to exchange, one of `CASINO.exchangeAmounts`; only for `buy` / `cashout`. */
+  amount?: number;
+  /** Bet, one of `CASINO.stakes`; only for `slots` / `redblack`. */
+  stake?: number;
+  /** Roulette colour, required by `redblack`. */
+  color?: 'red' | 'black';
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -123,7 +137,8 @@ export type ClientMessage =
   | ShopMessage
   | TuneMessage
   | GangMessage
-  | SafehouseMessage;
+  | SafehouseMessage
+  | CasinoMessage;
 
 export type PlayerRow = [
   number,
@@ -232,6 +247,8 @@ export interface SelfSnapshot {
   hp: number;
   armor: number;
   money: number;
+  /** Casino chip balance; absent on older servers, clients read `?? 0`. */
+  chips?: number;
   weapon: number;
   weaponsMask: number;
   mag: number;
@@ -318,7 +335,17 @@ export type GameEvent =
   | { k: 'respawn'; id: number; x: number; y: number; z: number }
   | { k: 'explode'; id: number; x: number; y: number; z: number }
   | { k: 'notice'; id: number; text: string; tone?: 'ok' | 'warn' | 'bad' }
-  | { k: 'event_msg'; text: string; tone?: 'ok' | 'warn' | 'bad' };
+  | { k: 'event_msg'; text: string; tone?: 'ok' | 'warn' | 'bad' }
+  | {
+      k: 'casino_result';
+      id: number;
+      game: 'slots' | 'redblack';
+      stake: number;
+      payout: number;
+      reels?: [number, number, number];
+      color?: 'red' | 'black';
+      number?: number;
+    };
 
 export interface SnapshotMessage {
   t: 'snap';
@@ -368,7 +395,7 @@ export interface WelcomeMessage {
     worldSize: number;
     worldVersion: string;
   };
-  profile: { name: string; money: number; skin: number };
+  profile: { name: string; money: number; skin: number; chips?: number };
   spawn: { x: number; z: number; yaw: number };
   worldTime: number;
   weather: WeatherKind;
@@ -607,6 +634,32 @@ export function parseClientMessage(raw: string): ParseResult {
         return { ok: false, error: 'invalid-safehouse-poi' };
       }
       return { ok: true, msg: { t: 'safehouse', action: msg.action, poi: msg.poi } };
+    }
+    case 'casino': {
+      const action = msg.action;
+      if (action === 'buy' || action === 'cashout') {
+        if (!isInt(msg.amount) || !CASINO.exchangeAmounts.includes(msg.amount)) {
+          return { ok: false, error: 'invalid-casino' };
+        }
+        return { ok: true, msg: { t: 'casino', action, amount: msg.amount } };
+      }
+      if (action !== 'slots' && action !== 'redblack') {
+        return { ok: false, error: 'invalid-casino' };
+      }
+      if (!isInt(msg.stake) || !CASINO.stakes.includes(msg.stake)) {
+        return { ok: false, error: 'invalid-casino' };
+      }
+      if (action === 'slots') {
+        if (msg.color !== undefined) return { ok: false, error: 'invalid-casino' };
+        return { ok: true, msg: { t: 'casino', action: 'slots', stake: msg.stake } };
+      }
+      if (msg.color !== 'red' && msg.color !== 'black') {
+        return { ok: false, error: 'invalid-casino' };
+      }
+      return {
+        ok: true,
+        msg: { t: 'casino', action: 'redblack', stake: msg.stake, color: msg.color },
+      };
     }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };

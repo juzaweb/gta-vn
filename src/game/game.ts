@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { findNearestPoi, getCity } from '../../shared/city';
 import type { PoiPoint } from '../../shared/city';
 import {
+  CASINO,
   DRIVEBY_WEAPONS,
   HEISTS,
   INPUT_STEP,
@@ -62,6 +63,7 @@ import type {
 } from '../render/minimap';
 import { createScene } from '../render/scene';
 import type { SceneBundle } from '../render/scene';
+import { CasinoUI, SLOT_SPIN_MS } from '../ui/casino';
 import { ChatUI } from '../ui/chat';
 import { GangUI } from '../ui/gang';
 import { Hud } from '../ui/hud';
@@ -91,6 +93,7 @@ export class Game {
   private readonly hud: Hud;
   private readonly chat: ChatUI;
   private readonly shop: ShopUI;
+  private readonly casino: CasinoUI;
   private readonly tune: TuneUI;
   private readonly gang: GangUI;
   private readonly safehouse: SafehouseDialogUI;
@@ -179,6 +182,26 @@ export class Game {
         this.input.requestLock();
       },
     });
+    this.casino = new CasinoUI(container, {
+      onBuy: (amount) => {
+        this.net.sendCasino('buy', { amount });
+      },
+      onCashout: (amount) => {
+        this.net.sendCasino('cashout', { amount });
+      },
+      onSlots: (stake) => {
+        this.net.sendCasino('slots', { stake });
+        this.audio.slotSpin();
+      },
+      onRedBlack: (stake, color) => {
+        this.net.sendCasino('redblack', { stake, color });
+        this.audio.slotSpin();
+      },
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
     this.tune = new TuneUI(container, {
       onBuy: (upgrade, neon) => this.net.sendTune(upgrade, neon),
       onClose: () => {
@@ -227,6 +250,7 @@ export class Game {
     this.clearPolice();
     this.clearVehicles();
     this.shop.hide();
+    this.casino.hide();
     this.tune.hide();
     this.gang.hide();
     this.safehouse.hide();
@@ -497,6 +521,15 @@ export class Game {
       }
     }
 
+    if (this.casino.isOpen() && self) {
+      const nearCasino = this.nearestPoi('casino', CASINO.interactionRadius);
+      if (self.dead || self.inVehicle !== 0 || !nearCasino) {
+        this.casino.hide();
+      } else {
+        this.casino.sync(self.money, self.chips ?? 0);
+      }
+    }
+
     if (this.tune.isOpen() && self) {
       const car = this.selfVehicleRow();
       if (self.dead || self.inVehicle === 0 || !car || car[8] === 0) {
@@ -683,10 +716,13 @@ export class Game {
       if (self.heist) {
         this.net.sendInteract();
       } else {
+        const casinoPoi = self.inVehicle === 0 ? this.nearestPoi('casino', 0.5) : null;
         const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
         const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
         const house = self.inVehicle === 0 ? this.nearestPoi('safehouse', 0.5) : null;
-        if (ammu) {
+        if (casinoPoi) {
+          this.openCasino(self);
+        } else if (ammu) {
           this.openShop(self);
         } else if (customs) {
           this.openTune(self);
@@ -953,6 +989,7 @@ export class Game {
     return (
       this.chat.isOpen() ||
       this.shop.isOpen() ||
+      this.casino.isOpen() ||
       this.tune.isOpen() ||
       this.gang.isOpen() ||
       this.safehouse.isOpen()
@@ -1259,6 +1296,8 @@ export class Game {
         interactPrompt = `[F] Lên trực thăng · ${nearPoi.name}`;
       } else if (nearPoi.kind === 'bounty' && self.inVehicle === 0) {
         interactPrompt = '[E] Xem bảng săn lùng · /santlung <tên> <tiền>';
+      } else if (nearPoi.kind === 'casino' && self.inVehicle === 0) {
+        interactPrompt = '[E] Vào Casino';
       }
     }
 
@@ -1266,6 +1305,7 @@ export class Game {
       hp: self?.hp ?? 100,
       armor: self?.armor ?? 0,
       money: self?.money ?? 0,
+      chips: self?.chips ?? 0,
       weaponLabel: inVehicleId !== 0 && !driveBy ? 'Trong xe' : spec.label,
       ammoMode,
       mag: self?.mag ?? 0,
@@ -1472,9 +1512,42 @@ export class Game {
               this.audio.cash();
             } else if (event.text.includes('Đang cướp')) {
               this.audio.alarm();
+            } else if ((event.tone ?? 'ok') === 'ok' && event.text.includes('chip')) {
+              this.audio.chip();
             } else if ((event.tone ?? 'ok') === 'ok') {
               this.audio.cash();
             }
+          }
+          break;
+        }
+        case 'casino_result': {
+          if (event.id !== this.selfId) break;
+          const win = event.payout > 0;
+          if (event.game === 'slots') {
+            this.casino.showSlotsResult(event.reels ?? [0, 0, 0], event.payout, event.stake);
+            // Match the jingle to the reveal instead of spoiling the result mid-spin.
+            window.setTimeout(() => (win ? this.audio.slotWin() : this.audio.slotLose()), SLOT_SPIN_MS);
+          } else {
+            this.casino.showRedBlackResult(
+              event.number ?? 0,
+              event.color ?? 'red',
+              event.payout,
+              event.stake,
+            );
+            if (win) this.audio.slotWin();
+            else this.audio.slotLose();
+          }
+          if (event.payout >= CASINO.jackpotBroadcastMin) {
+            const poi = this.nearestPoi('casino', 20) ?? this.pois.find((p) => p.kind === 'casino');
+            if (poi) this.effects.jackpot(poi.x, poi.z);
+          }
+          if (!this.casino.isOpen()) {
+            this.hud.showToast(
+              event.payout > 0
+                ? `Casino: thắng +${event.payout.toLocaleString('vi-VN')} chip`
+                : `Casino: thua ${event.stake.toLocaleString('vi-VN')} chip`,
+              event.payout > 0 ? 'ok' : 'bad',
+            );
           }
           break;
         }
@@ -1559,6 +1632,14 @@ export class Game {
     this.hud.setLockHint(false);
   }
 
+  private openCasino(self: SelfSnapshot): void {
+    if (!this.running || this.casino.isOpen() || this.anyPanelOpen()) return;
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.casino.show(self.money, self.chips ?? 0);
+    this.hud.setLockHint(false);
+  }
+
   private openTune(self: SelfSnapshot): void {
     if (!this.running || this.tune.isOpen() || this.anyPanelOpen()) return;
     const car = this.selfVehicleRow();
@@ -1620,6 +1701,7 @@ export class Game {
     this.avatar?.dispose();
     this.input.dispose();
     this.shop.dispose();
+    this.casino.dispose();
     this.tune.dispose();
     this.gang.dispose();
     this.safehouse.dispose();

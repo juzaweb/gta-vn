@@ -386,6 +386,7 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   bank: 0xf5c518,
   fence: 0xc084fc,
   bounty: 0xff4d3d,
+  casino: 0xe879f9,
   helipad: 0xf0b429,
 };
 
@@ -445,6 +446,8 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
         addBankFacade(poi, color, group);
       } else if (poi.kind === 'bounty') {
         addBountyBoard(poi, color, group);
+      } else if (poi.kind === 'casino') {
+        addCasinoFacade(poi, color, group);
       } else {
         const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
         const signMat = new THREE.MeshStandardMaterial({
@@ -492,6 +495,64 @@ function addBountyBoard(poi: PoiPoint, color: number, group: THREE.Group): void 
   const board = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 0.08), signMat);
   board.position.set(offset, 2.45, 0.14);
   group.add(leftPost, rightPost, panel, topBar, board);
+}
+
+/** Neon casino front with three slot cabinets and a roulette table. */
+function addCasinoFacade(poi: PoiPoint, color: number, group: THREE.Group): void {
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x2a1f3d, roughness: 0.72 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1426,
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+  const signMat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 1.1,
+  });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0xfff1a8,
+    emissive: 0xffd166,
+    emissiveIntensity: 0.9,
+  });
+  const feltMat = new THREE.MeshStandardMaterial({ color: 0x1f6b3f, roughness: 0.95 });
+
+  const width = 9.2;
+  const depth = 5.4;
+  const height = 5.2;
+  const backZ = -depth / 2 - poi.radius + 1.4;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), wallMat);
+  body.position.set(0, height / 2, backZ);
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const marquee = new THREE.Mesh(new THREE.BoxGeometry(width * 0.9, 1.0, 0.32), signMat);
+  marquee.position.set(0, height * 0.82, backZ + depth / 2 + 0.2);
+
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(width, 0.28, 1.6), trimMat);
+  awning.position.set(0, height * 0.62, backZ + depth / 2 + 0.7);
+
+  group.add(body, marquee, awning);
+
+  const cabinetMat = new THREE.MeshStandardMaterial({ color: 0x3b2b52, roughness: 0.6 });
+  for (let i = 0; i < 3; i++) {
+    const x = -2.6 + i * 1.7;
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.9), cabinetMat);
+    cabinet.position.set(x, 0.95, -1.4);
+    cabinet.castShadow = true;
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.62, 0.06), screenMat);
+    screen.position.set(x, 1.55, -0.93);
+    group.add(cabinet, screen);
+  }
+
+  const tableBase = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.18, 24), feltMat);
+  tableBase.position.set(2.6, 0.95, -1.4);
+  const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.9, 10), trimMat);
+  tableLeg.position.set(2.6, 0.45, -1.4);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.09, 8, 24), signMat);
+  wheel.rotation.x = -Math.PI / 2;
+  wheel.position.set(2.6, 1.08, -1.4);
+  group.add(tableBase, tableLeg, wheel);
 }
 
 /** A compact bank branch with a lit sign and a vault door behind the counter. */
