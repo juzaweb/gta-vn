@@ -1,0 +1,15 @@
+node_modules
+dist
+data
+.git
+.github
+.agents
+.codegraph
+.tmp-blender
+tests
+docs
+*.log
+.env
+.env.*
+.DS_Store
+TASKS.md
