@@ -94,6 +94,23 @@ describe('casino slot paytable', () => {
   });
 });
 
+describe('casino wallet cap', () => {
+  it('refuses a bet whose best-case win would overflow maxChips', () => {
+    const h = harness([0.99, 0.99, 0.99], makePlayer({ chips: CASINO.maxChips - 100 }));
+    h.handle(slots(250));
+    expect(h.player.chips).toBe(CASINO.maxChips - 100);
+    expect(h.events).toHaveLength(0);
+    expect(h.saves.count).toBe(0);
+    expect(h.messages[0]).toContain('đầy');
+  });
+
+  it('credits the full win when the wallet has room', () => {
+    const h = harness([0.99, 0.99, 0.99]);
+    h.handle(slots(250));
+    expect(h.player.chips).toBe(1000 - 250 + 3750);
+  });
+});
+
 describe('casino exchange', () => {
   it('buys and cashes out chips 1:1 and saves exactly once per action', () => {
     const h = harness([]);

@@ -243,11 +243,12 @@ export class CasinoUI {
   ): void {
     if (!this.open) return;
     this.rouletteResultEl.className = `casino-result ${payout > 0 ? 'win' : 'lose'}`;
-    const colorLabel = color === 'red' ? 'Đỏ' : 'Đen';
+    const betLabel = color === 'red' ? 'Đỏ' : 'Đen';
+    const pocketLabel = number === 0 ? 'Xanh' : number % 2 === 1 ? 'Đỏ' : 'Đen';
     this.rouletteResultEl.textContent =
       payout > 0
-        ? `${number} ${colorLabel} — thắng +${payout.toLocaleString('vi-VN')} chip`
-        : `${number} ${colorLabel} — thua ${stake.toLocaleString('vi-VN')} chip`;
+        ? `Cược ${betLabel} · ${number} ${pocketLabel} — thắng +${payout.toLocaleString('vi-VN')} chip`
+        : `Cược ${betLabel} · ${number} ${pocketLabel} — thua ${stake.toLocaleString('vi-VN')} chip`;
   }
 
   hide(): void {

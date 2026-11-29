@@ -112,15 +112,41 @@ export class CasinoManager {
     if (ok) this.cooldowns.set(player.id, ctx.now + CASINO.rollCooldownSec);
   }
 
+  /**
+   * Refuses a bet whose best-case return would overflow the wallet cap, so a
+   * win is never silently confiscated by `maxChips`.
+   */
+  private walletHasRoom(
+    player: CasinoPlayer,
+    stake: number,
+    bestPayout: number,
+    bridge: CasinoBridge,
+  ): boolean {
+    if (player.chips - stake + bestPayout <= CASINO.maxChips) return true;
+    bridge.notify(
+      player.id,
+      `Ví chip đã đầy (tối đa ${CASINO.maxChips}), hãy đổi bớt chip trước khi cược!`,
+      'warn',
+    );
+    return false;
+  }
+
   /** Drops expired cooldowns and keeps the map bounded. */
   tick(now: number): void {
     for (const [id, until] of this.cooldowns) {
       if (until <= now) this.cooldowns.delete(id);
     }
     while (this.cooldowns.size > 64) {
-      const oldest = this.cooldowns.keys().next().value;
-      if (oldest === undefined) break;
-      this.cooldowns.delete(oldest);
+      let oldestId: number | undefined;
+      let oldestUntil = Number.POSITIVE_INFINITY;
+      for (const [id, until] of this.cooldowns) {
+        if (until < oldestUntil) {
+          oldestUntil = until;
+          oldestId = id;
+        }
+      }
+      if (oldestId === undefined) break;
+      this.cooldowns.delete(oldestId);
     }
   }
 
@@ -170,13 +196,15 @@ export class CasinoManager {
       bridge.notify(player.id, `Không đủ chip để cược ${stake}!`, 'bad');
       return false;
     }
+    const bestCase = slotPayout(stake, CASINO.payouts.tripleSeven);
+    if (!this.walletHasRoom(player, stake, bestCase, bridge)) return false;
     const reels: [number, number, number] = [
       rollReel(this.random),
       rollReel(this.random),
       rollReel(this.random),
     ];
     const payout = slotPayout(stake, slotMultiplier(reels));
-    player.chips = Math.min(CASINO.maxChips, player.chips - stake + payout);
+    player.chips = player.chips - stake + payout;
     bridge.savePlayer();
     bridge.events.push({
       k: 'casino_result',
@@ -202,11 +230,14 @@ export class CasinoManager {
       bridge.notify(player.id, `Không đủ chip để cược ${stake}!`, 'bad');
       return false;
     }
+    if (!this.walletHasRoom(player, stake, Math.min(CASINO.maxPayout, stake * 2), bridge)) {
+      return false;
+    }
     const number = Math.min(CASINO.wheelSlots - 1, Math.floor(this.random() * CASINO.wheelSlots));
     const odd = number % 2 === 1;
     const hit = color === 'red' ? odd : number !== 0 && !odd;
     const payout = hit ? Math.min(CASINO.maxPayout, stake * 2) : 0;
-    player.chips = Math.min(CASINO.maxChips, player.chips - stake + payout);
+    player.chips = player.chips - stake + payout;
     bridge.savePlayer();
     bridge.events.push({
       k: 'casino_result',

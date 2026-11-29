@@ -245,15 +245,24 @@ export class ProgressionManager {
     this.addCounter(state, metric, allowed / 1000);
     const wholeBefore = Math.floor(before);
     const wholeAfter = Math.floor(before + allowed / 1000);
+    const levelBefore = state.level;
+    const unlockedBefore = state.unlocked.size;
     if (wholeAfter > wholeBefore) {
       const perKm =
         kind === 'heli' ? RP_REWARDS.heliDistancePerKm : RP_REWARDS.driveDistancePerKm;
       const gained = perKm * (wholeAfter - wholeBefore);
       state.rp += gained;
+      state.dirty = true;
       this.resolveLevels(player, state, bridge);
     }
-    state.dirty = true;
     this.checkAchievements(player, state, bridge);
+    // Update the panel when RP or an achievement lands, and otherwise at most
+    // every 100 m so daily progress still moves without a 20 Hz message.
+    if (Math.floor((before + allowed / 1000) * 10) > Math.floor(before * 10)) state.dirty = true;
+    if (state.level > levelBefore || state.unlocked.size > unlockedBefore) {
+      this.save(state);
+      this.saveDailyState(state);
+    }
     // No per-tick SQLite write here: distance accrues every tick while moving.
     // The 30 s autosave (`saveAll`) and `detach` flush these counters.
   }
