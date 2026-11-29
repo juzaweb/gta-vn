@@ -71,16 +71,25 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
 
   // Bridges, overpasses and tunnels are static AABB structures, so the whole
   // vertical sim (`surfaceHeight`, `resolveCircleV`) works without new code.
+  // Structures may not be laid through a building, so the generator hands them
+  // the same footprint query it uses for POIs.
+  const blocked = (bx: number, bz: number, radius: number): boolean =>
+    grid
+      .query(bx, bz, radius)
+      .some((box) => pointInsideAabb(bx, bz, box, radius));
   const structureStart = colliders.length;
-  const crossings = findCanyonCrossings(terrain);
-  const bridgeBoxes: Aabb[] = [];
-  for (const site of crossings) addBridge(colliders, site, terrain, bridgeBoxes);
-  const overpasses = findOverpasses(terrain);
-  const overpassBoxes: Aabb[] = [];
-  for (const site of overpasses) addOverpass(colliders, site, overpassBoxes);
-  const tunnels = findTunnels(terrain);
+  // Galleries first, then the overpasses, and the decks last: each later finder
+  // and its drive simulation see every structure already laid, so a bridge ramp
+  // can never be laid across an overpass ramp.
   const tunnelBoxes: Aabb[] = [];
+  const tunnels = findTunnels(terrain, blocked, colliders);
   for (const site of tunnels) addTunnel(colliders, site, terrain, tunnelBoxes);
+  const overpassBoxes: Aabb[] = [];
+  const overpasses = findOverpasses(terrain);
+  for (const site of overpasses) addOverpass(colliders, site, terrain, overpassBoxes);
+  const bridgeBoxes: Aabb[] = [];
+  const crossings = findCanyonCrossings(terrain, blocked, colliders);
+  for (const site of crossings) addBridge(colliders, site, terrain, bridgeBoxes);
   for (let i = structureStart; i < colliders.length; i++) grid.insert(colliders[i]);
 
   // Fire escapes: a handful of downtown towers get a walkable route to the roof.
@@ -110,6 +119,9 @@ export function generateCity(seed: number = WORLD.seed): CityLayout {
     overpassBoxes,
     tunnelBoxes,
     stairBoxes,
+    bridgeSites: crossings,
+    overpassSites: overpasses,
+    tunnelSites: tunnels,
   };
 
   for (let i = 0; i < blocksX; i++) {

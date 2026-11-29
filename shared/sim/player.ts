@@ -207,7 +207,9 @@ export function stepPlayer(
   state.y += state.vy * dt;
   if (state.y > state.fallPeakY) state.fallPeakY = state.y;
 
-  const groundY = supportHeight(world, state.x, state.z, Math.max(previousY, 0));
+  // Sample roofs from the height the feet entered the tick at. Clamping to zero
+  // would make a player standing on negative ground snap onto a roof overhead.
+  const groundY = supportHeight(world, state.x, state.z, previousY);
   let landed = false;
   if (state.y <= groundY) {
     state.y = groundY;

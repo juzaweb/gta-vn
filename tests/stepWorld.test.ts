@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeAabb } from '../shared/math';
-import { generateTerrain, heightAt, isLand } from '../shared/terrain';
-import { createStepWorld } from '../shared/sim/world';
+import { TERRAIN_M, generateTerrain, heightAt, isLand } from '../shared/terrain';
+import { VOID_GROUND, createStepWorld } from '../shared/sim/world';
 
 const terrain = generateTerrain(1337);
 
@@ -13,9 +13,25 @@ describe('createStepWorld', () => {
       [920, -430],
       [-610, 1120],
     ]) {
-      expect(world.ground(x, z)).toBeCloseTo(heightAt(terrain, x, z), 6);
       expect(world.land(x, z)).toBe(isLand(terrain, x, z));
+      // On land the heightfield is the ground. Off it, the world reports the
+      // void instead of the clamped edge height (see the next test).
+      if (isLand(terrain, x, z)) {
+        expect(world.ground(x, z)).toBeCloseTo(heightAt(terrain, x, z), 6);
+      } else {
+        expect(world.ground(x, z)).toBe(VOID_GROUND);
+      }
     }
+  });
+
+  it('returns the void floor instead of the clamped edge height off the coast', () => {
+    const world = createStepWorld(terrain, []);
+    const far = terrain.half * 2;
+    expect(isLand(terrain, far, far)).toBe(false);
+    expect(world.ground(far, far)).toBe(VOID_GROUND);
+    expect(world.ground(far, far)).toBeLessThan(TERRAIN_M.voidFloor);
+    // The raw heightfield still clamps; only the StepWorld knows about the void.
+    expect(heightAt(terrain, far, far)).toBeGreaterThan(TERRAIN_M.voidFloor);
   });
 
   it('reports the downtown plateau as flat ground', () => {

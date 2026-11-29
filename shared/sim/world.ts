@@ -1,9 +1,12 @@
 import { VEHICLE_RAMP } from '../config';
 import { clamp, forwardX, forwardZ, makeAabb } from '../math';
 import type { Aabb } from '../math';
-import { heightAt, isLand, slopeAt } from '../terrain';
+import { TERRAIN_M, heightAt, isLand, slopeAt } from '../terrain';
 import type { TerrainData } from '../terrain';
 import { ColliderGrid } from './colliderGrid';
+
+/** Ground returned off the coastline: far below the kill plane, so nothing rests there. */
+export const VOID_GROUND = TERRAIN_M.voidFloor - 50;
 
 /** Signed ground gradient at a point, `dx`/`dz` in metres of rise per metre. */
 export interface TerrainSlope {
@@ -37,7 +40,10 @@ export function createStepWorld(
   for (let i = 0; i < colliders.length; i++) grid.insert(colliders[i]);
   return {
     grid,
-    ground: (x: number, z: number) => heightAt(terrain, x, z),
+    // The heightfield clamps outside the frame, which would keep a body hovering
+    // over the void; anything off the coastline falls to the kill plane instead.
+    ground: (x: number, z: number) =>
+      isLand(terrain, x, z) ? heightAt(terrain, x, z) : VOID_GROUND,
     land: (x: number, z: number) => isLand(terrain, x, z),
     slope: (x: number, z: number) => slopeAt(terrain, x, z),
   };
@@ -76,14 +82,65 @@ export function surfaceHeight(
 
 /** Depth of one staircase tread, metres. */
 const STAIR_TREAD = 0.8;
-/** Riser height: low enough for the 0.35 m walk-up and the 0.28 m ramp step. */
-const STAIR_RISER = VEHICLE_RAMP.stepHeight;
+/**
+ * Riser height. Kept a hair under the wheel ramp step so floating-point error in
+ * `support - feetY <= stepHeight` can never reject a legitimate riser.
+ */
+const STAIR_RISER = VEHICLE_RAMP.stepHeight * 0.98;
 
 /**
- * Append a straight run of stair colliders from `fromY` up (or down) to `toY`,
- * starting at `(x, z)` and walking along `yaw`. Every riser stays within
- * `STAIR_RISER`, so the player's 0.35 m step-up and a wheel's ramp step both
- * climb it as continuous ground.
+ * Append a run of step colliders from `fromY` up (or down) to `toY`, starting a
+ * `length`-long run at `(x, z)` along the unit direction `(dirX, dirZ)`. Every
+ * riser stays within `STAIR_RISER`, so the player's 0.35 m step-up and a wheel's
+ * 0.28 m ramp step both climb it as continuous ground, and the last tread lands
+ * exactly on `toY`.
+ *
+ * A diagonal run would need one giant AABB, so each tread's footprint is the
+ * axis-aligned bounding box of the swept slab: neighbouring treads overlap along
+ * the travel axis, which is what makes the union read as continuous ground.
+ */
+export function addRampTreads(
+  colliders: Aabb[],
+  x: number,
+  z: number,
+  dirX: number,
+  dirZ: number,
+  fromY: number,
+  toY: number,
+  length: number,
+  width: number,
+): Aabb[] {
+  const rise = toY - fromY;
+  if (Math.abs(rise) < 1e-3) return [];
+  const steps = Math.max(1, Math.ceil(Math.abs(rise) / STAIR_RISER));
+  const riser = rise / steps;
+  const tread = Math.max(0.05, length / steps);
+  const base = Math.min(fromY, toY);
+  const stepAlong = Math.abs(dirX) * tread + Math.abs(dirZ) * width;
+  const stepAcross = Math.abs(dirZ) * tread + Math.abs(dirX) * width;
+  const created: Aabb[] = [];
+  for (let i = 0; i < steps; i++) {
+    const top = fromY + riser * (i + 1);
+    const height = top - base;
+    if (height <= 1e-3) continue;
+    const box = makeAabb(
+      x + dirX * tread * (i + 0.5),
+      z + dirZ * tread * (i + 0.5),
+      stepAlong + 0.4,
+      stepAcross + 0.4,
+      height,
+      base,
+    );
+    colliders.push(box);
+    created.push(box);
+  }
+  return created;
+}
+
+/**
+ * Straight stair run from `(x, z)` walking along `yaw`. One implementation of the
+ * tread math is shared with the bridge ramps, so an escape ladder and a bridge
+ * approach climb by exactly the same rule.
  */
 export function addStaircase(
   colliders: Aabb[],
@@ -97,25 +154,15 @@ export function addStaircase(
   const rise = toY - fromY;
   if (Math.abs(rise) < 1e-3) return [];
   const steps = Math.max(1, Math.ceil(Math.abs(rise) / STAIR_RISER));
-  const riser = rise / steps;
-  const base = Math.min(fromY, toY);
-  const fx = forwardX(yaw);
-  const fz = forwardZ(yaw);
-  const created: Aabb[] = [];
-  for (let i = 0; i < steps; i++) {
-    const top = fromY + riser * (i + 1);
-    const height = top - base;
-    if (height <= 1e-3) continue;
-    const box = makeAabb(
-      x + fx * STAIR_TREAD * (i + 0.5),
-      z + fz * STAIR_TREAD * (i + 0.5),
-      width,
-      STAIR_TREAD,
-      height,
-      base,
-    );
-    colliders.push(box);
-    created.push(box);
-  }
-  return created;
+  return addRampTreads(
+    colliders,
+    x,
+    z,
+    forwardX(yaw),
+    forwardZ(yaw),
+    fromY,
+    toY,
+    steps * STAIR_TREAD,
+    width,
+  );
 }

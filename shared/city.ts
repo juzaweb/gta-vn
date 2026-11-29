@@ -24,13 +24,15 @@ export {
   subdivide,
 } from './city/blocks';
 export {
+  RAMP_MAX_GRADE_TAN,
+  TUNNEL_CLEAR,
   addBridge,
   addOverpass,
-  addRamp,
   addTunnel,
   findCanyonCrossings,
   findOverpasses,
   findTunnels,
+  rampRun,
 } from './city/structures';
 export { generateLandmarks, generatePois, pickHelipads } from './city/poi';
 export { findNearestPoi, findSpawn, generateCity, getCity, isPositionFree } from './city/generate';

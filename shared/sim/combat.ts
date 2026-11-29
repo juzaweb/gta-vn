@@ -2,6 +2,8 @@ import { DEFAULT_UNLOCKED_WEAPONS, PLAYER, WEAPON_ORDER, WEAPONS } from '../conf
 import type { WeaponId, WeaponSpec } from '../config';
 import { clamp, rayAabb } from '../math';
 import type { Aabb } from '../math';
+import { segmentBlockedByTerrain } from '../terrain';
+import type { TerrainData } from '../terrain';
 
 export interface ShotTarget {
   id: number;
@@ -53,6 +55,18 @@ export function applySpread(
   return shotDirection(yaw, pitch);
 }
 
+export interface CastOptions {
+  /** Heightfield, so a shot cannot pass through a ridge. */
+  terrain?: TerrainData;
+  /** Terrain sample spacing for the occlusion march, metres. */
+  terrainStep?: number;
+}
+
+/**
+ * First thing a shot hits: a static collider, a player, or a vehicle — whichever
+ * is nearest. Passing `terrain` also stops the shot where the ground rises into
+ * its path, which AABB colliders alone cannot express.
+ */
 export function castShot(
   origin: { x: number; y: number; z: number },
   dir: { x: number; y: number; z: number },
@@ -62,10 +76,40 @@ export function castShot(
   shooterId = -1,
   vehicles: readonly VehicleTarget[] = [],
   ignoreVehicleId = 0,
+  options: CastOptions = {},
 ): ShotResult {
   let bestT = range;
   let kind: ShotResult['kind'] = 'none';
   let targetId = -1;
+  const terrain = options.terrain;
+
+  /** Terrain under the straight line out to `bestT`, if it is hit first. */
+  const terrainT = (): number | null => {
+    if (!terrain) return null;
+    const ex = origin.x + dir.x * bestT;
+    const ey = origin.y + dir.y * bestT;
+    const ez = origin.z + dir.z * bestT;
+    if (!segmentBlockedByTerrain(terrain, origin.x, origin.y, origin.z, ex, ey, ez, options.terrainStep ?? 2)) {
+      return null;
+    }
+    // The march only says "blocked"; bisect for the exact stop distance so the
+    // impact effect lands on the slope instead of at the far end of the shot.
+    let lo = 0;
+    let hi = bestT;
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      const mx = origin.x + dir.x * mid;
+      const my = origin.y + dir.y * mid;
+      const mz = origin.z + dir.z * mid;
+      if (segmentBlockedByTerrain(terrain, origin.x, origin.y, origin.z, mx, my, mz, options.terrainStep ?? 2)) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+      if (hi - lo < 0.05) break;
+    }
+    return hi;
+  };
 
   for (const box of colliders) {
     const t = rayAabb(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, bestT, box);
@@ -119,6 +163,13 @@ export function castShot(
       kind = 'vehicle';
       targetId = vehicle.id;
     }
+  }
+
+  const terrainHit = terrainT();
+  if (terrainHit !== null && terrainHit < bestT) {
+    bestT = terrainHit;
+    kind = 'world';
+    targetId = -1;
   }
 
   return {
@@ -197,6 +248,7 @@ export function castPellets(
   vehicles: readonly VehicleTarget[] = [],
   ignoreVehicleId = 0,
   random: () => number = Math.random,
+  options: CastOptions = {},
 ): ShotResult[] {
   const baseDir = shotDirection(yaw, pitch);
   const count = Math.max(1, spec.pellets);
@@ -204,7 +256,17 @@ export function castPellets(
   for (let i = 0; i < count; i++) {
     const dir = applySpread(baseDir, spec.spread, random);
     results.push(
-      castShot(origin, dir, spec.range, targets, colliders, shooterId, vehicles, ignoreVehicleId),
+      castShot(
+        origin,
+        dir,
+        spec.range,
+        targets,
+        colliders,
+        shooterId,
+        vehicles,
+        ignoreVehicleId,
+        options,
+      ),
     );
   }
   return results;

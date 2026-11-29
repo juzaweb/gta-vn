@@ -229,7 +229,12 @@ export class Predictor {
     this.state.vz = self.vz;
     this.state.yaw = self.yaw;
     this.state.parachuting = self.parachuting;
-    this.state.onGround = self.y <= 0.001 && !self.parachuting;
+    // The server knows whether the player stands on the ground; on the asteroid
+    // `y` goes far above 0 on the hills, so the old `y <= 0.001` test left every
+    // client outside downtown airborne. Only an old server without the field
+    // falls back to sampling the terrain locally.
+    this.state.onGround =
+      self.onGround ?? self.y <= world.ground(self.x, self.z) + 0.02;
     // The server owns the drop peak: a client that reconnects mid-fall must not
     // invent damage from a peak it never saw.
     this.state.fallPeakY = self.y;

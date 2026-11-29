@@ -12,7 +12,6 @@ import type { Archetype, Building, CityBlock, ParkingSpot, Tree } from './types'
 
 /** Riser height shared with the walk-up and wheel-ramp thresholds. */
 export const STAIR_RISE = VEHICLE_RAMP.stepHeight;
-
 export interface Lot {
   x: number;
   z: number;

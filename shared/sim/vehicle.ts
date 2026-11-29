@@ -124,6 +124,27 @@ function gradeAt(world: StepWorld, x: number, z: number): TerrainSlope {
 }
 
 /**
+ * Gradient of the surface the wheels stand on. On a ramp or a deck the raw
+ * heightfield is irrelevant — a bridge crosses a 35° canyon wall, so the
+ * terrain grade would stall the car on a ramp that is only 18° — and the slope
+ * gate must judge the ramp instead. The sampled radius stays small so one tread
+ * of a staircase ramp is enough to read its own step.
+ */
+function surfaceGradeAt(
+  world: StepWorld,
+  x: number,
+  z: number,
+  feetY: number,
+): TerrainSlope {
+  const d = 0.5;
+  const r = 0.8;
+  const sample = (px: number, pz: number): number => surfaceHeight(world, px, pz, feetY, r);
+  const dx = (sample(x + d, z) - sample(x - d, z)) / (2 * d);
+  const dz = (sample(x, z + d) - sample(x, z - d)) / (2 * d);
+  return { dx, dz, deg: (Math.atan(Math.hypot(dx, dz)) * 180) / Math.PI };
+}
+
+/**
  * Drive one tick of a wheeled vehicle on the asteroid terrain.
  *
  * The car follows the surface instead of the `y = 0` plane: it stalls on grades
@@ -178,7 +199,9 @@ export function stepVehicle(
   const fz = forwardZ(state.yaw);
   const rx = rightX(state.yaw);
   const rz = rightZ(state.yaw);
-  const grade = gradeAt(world, state.x, state.z);
+  const grade = !state.airborne && state.y > world.ground(state.x, state.z) + 0.05
+    ? surfaceGradeAt(world, state.x, state.z, state.y)
+    : gradeAt(world, state.x, state.z);
   const slopeAlong = grade.dx * fx + grade.dz * fz;
   const slopeCross = grade.dx * rx + grade.dz * rz;
   const pitchTarget = Math.atan(slopeAlong);

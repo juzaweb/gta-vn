@@ -11,7 +11,8 @@ export const INPUT_RATE = 30;
 export const INPUT_STEP = 1 / INPUT_RATE;
 export const INTEREST_RADIUS = 200;
 export const INTEREST_RADIUS_SQ = INTEREST_RADIUS * INTEREST_RADIUS;
-export const MAX_PLAYERS = 64;export const MAX_MESSAGE_BYTES = 4096;
+export const MAX_PLAYERS = 64;
+export const MAX_MESSAGE_BYTES = 4096;
 export const MAX_VEHICLES = 400;
 
 /**
@@ -19,7 +20,8 @@ export const MAX_VEHICLES = 400;
  * plus the ambient pool, but a client only needs the metal around it; the row
  * cap is what keeps the payload within the §4.2 budget.
  */
-export const MAX_VEHICLE_ROWS = 26;export const CHAT_MAX_LENGTH = 200;
+export const MAX_VEHICLE_ROWS = 26;
+export const CHAT_MAX_LENGTH = 200;
 export const CHAT_MIN_INTERVAL_MS = 900;
 
 export interface WorldConfig {

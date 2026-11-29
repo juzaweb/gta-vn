@@ -1278,6 +1278,8 @@ export class GameRoom {
       player.id,
       vehicleTargets,
       player.vehicleId ?? 0,
+      Math.random,
+      { terrain: this.terrain },
     );
 
     const vehicleDmg = new Map<number, number>();
@@ -1375,8 +1377,9 @@ export class GameRoom {
       const targetY = y + 1.0;
       const dirY = (targetY - origin.y) / dist;
       const blocked =
-        castShot(origin, { x: dx / dist, y: dirY, z: dz / dist }, dist, [], this.city.colliders)
-          .kind !== 'none';
+        castShot(origin, { x: dx / dist, y: dirY, z: dz / dist }, dist, [], this.city.colliders, -1, [], 0, {
+          terrain: this.terrain,
+        }).kind !== 'none';
       if (blocked) return;
       hits.push({ kind, id, dist, x, y: targetY, z });
     };
@@ -2719,7 +2722,15 @@ export class GameRoom {
       vehicleCandidates.push({ vehicle, d });
     }
     if (vehicleCandidates.length > MAX_VEHICLE_ROWS) {
-      vehicleCandidates.sort((a, b) => a.d - b.d);
+      // Occupied metal always reaches the client: every car with a driver or a
+      // passenger is kept before the row cap trims the nearest parked ones, so
+      // another player's car never goes invisible because a lot of parked cars
+      // happened to be closer.
+      vehicleCandidates.sort((a, b) => {
+        const aOccupied = this.vehicleOccupants(a.vehicle).length > 0 ? 0 : 1;
+        const bOccupied = this.vehicleOccupants(b.vehicle).length > 0 ? 0 : 1;
+        return aOccupied - bOccupied || a.d - b.d;
+      });
       vehicleCandidates.length = MAX_VEHICLE_ROWS;
     }
     // The car the player is sitting in must always be present, even when a wall
@@ -2788,8 +2799,16 @@ export class GameRoom {
             drivenCar.tuning.hasArmor,
           )
         : 0,
-      altitude: r2(drivenCar?.heli ? drivenCar.heli.y : player.move.y),
-      parachuting: player.move.parachuting,
+      // Height above the road, for the airframe only. A player walking or driving
+      // on a 25 m hill is not "at altitude": the HUD, camera flight mode and the
+      // wind layer all key off this, so terrain height must not leak into it. The
+      // airframe is measured from the ground under it for the same reason — a
+      // helicopter parked on a ridge is not flying.
+      altitude: drivenCar?.heli
+        ? r2(drivenCar.heli.y - this.world.ground(drivenCar.car.x, drivenCar.car.z))
+        : 0,
+      onGround: player.move.onGround,
+      groundY: r2(this.world.ground(player.move.x, player.move.z)),      parachuting: player.move.parachuting,
       rp: this.progression.rpOf(player.id),
       level: this.progression.levelOf(player.id),
       taxiCooldown: this.taxi.cooldownLeft(player.id, now),

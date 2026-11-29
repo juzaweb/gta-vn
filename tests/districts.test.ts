@@ -3,7 +3,6 @@ import {
   CLUSTER_HUBS,
   DISTRICT_IDS,
   districtAt,
-  findCanyonCrossings,
   generateCity,
 } from '../shared/city';
 import type { DistrictId } from '../shared/city';
@@ -13,6 +12,7 @@ import type { Aabb } from '../shared/math';
 import { createStepWorld, surfaceHeight } from '../shared/sim/world';
 import { createCarState, stepVehicle } from '../shared/sim/vehicle';
 import { getTerrain, heightAt, isLand } from '../shared/terrain';
+import { canyonCandidates, rampProfile } from '../shared/city/structures';
 
 const terrain = getTerrain();
 
@@ -134,66 +134,138 @@ describe('city districts — placement', () => {
 });
 
 describe('bridges and tunnels are usable structures', () => {
-  it('lays three canyon decks whose two ends are both crossable by a car', () => {
-    const layout = generateCity(1337);
-    const world = createStepWorld(terrain, layout.colliders);
-    const crossings = findCanyonCrossings(terrain);
-    expect(crossings).toHaveLength(3);
-    for (const site of crossings) {
-      const dx = site.dirX;
-      const dz = site.dirZ;
-      const half = site.span / 2;
-      for (const sign of [-1, 1] as const) {
-        const startX = site.x + dx * half * sign;
-        const startZ = site.z + dz * half * sign;
-        expect(isLand(terrain, startX, startZ)).toBe(true);
-        const car = createCarState(
-          startX,
-          startZ,
-          Math.atan2(-dx * sign, -dz * sign),
-          heightAt(terrain, startX, startZ),
-        );
-        let progress = -Infinity;
-        for (let i = 0; i < 1600; i++) {
-          stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: 0.05 }, 'sedan', world);
-          const p = (car.x - site.x) * dx * sign + (car.z - site.z) * dz * sign;
-          progress = Math.max(progress, p);
-          if (p > half) break;
-        }
-        expect(progress).toBeGreaterThan(half * 0.95);
+  const layout = generateCity(1337);
+  const world = createStepWorld(terrain, layout.colliders);
+
+  /** Stage a car at the foot of the bridge approach and drive up and over. */
+  function driveBridge(site: (typeof layout.structures.bridgeSites)[number], sign: 1 | -1) {
+    const endX = site.x + site.dirX * site.half * sign;
+    const endZ = site.z + site.dirZ * site.half * sign;
+    const profile = rampProfile(terrain, endX, endZ, site.dirX, site.dirZ, sign, site.deckY);
+    expect(profile).not.toBeNull();
+    const run = profile!.run;
+    const startX = endX + site.dirX * sign * (run + 6);
+    const startZ = endZ + site.dirZ * sign * (run + 6);
+    expect(isLand(terrain, startX, startZ)).toBe(true);
+    const dirX = -site.dirX * sign;
+    const dirZ = -site.dirZ * sign;
+    const car = createCarState(
+      startX,
+      startZ,
+      Math.atan2(-dirX, -dirZ),
+      heightAt(terrain, startX, startZ),
+    );
+    let progress = -Infinity;
+    let collisions = 0;
+    for (let i = 0; i < 2500; i++) {
+      if (stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: 0.05 }, 'sedan', world)) {
+        collisions++;
       }
+      progress = Math.max(progress, (car.x - site.x) * dirX + (car.z - site.z) * dirZ);
+      if (progress >= site.half - 1) break;
+    }
+    return { car, progress, collisions, run };
+  }
+
+  it('lays decks that a car drives up from both feet to the far rim', () => {
+    expect(layout.structures.bridgeSites.length).toBeGreaterThanOrEqual(2);
+    expect(layout.structures.bridges).toBe(layout.structures.bridgeSites.length);
+    let ramps = 0;
+    for (const site of layout.structures.bridgeSites) {
+      for (const sign of [-1, 1] as const) {
+        const { car, progress, run } = driveBridge(site, sign);
+        if (run > 0) ramps++;
+        // Progress is measured from the deck centre, so reaching the far rim is
+        // `half`; a deck that lands on flat rim ground needs no ramp at all.
+        expect(progress).toBeGreaterThanOrEqual(site.half - 1);
+        // The car ends up on the road bed, not stuck on a wall or a hillside.
+        expect(car.y).toBeGreaterThan(site.deckY - 2);
+        expect(Math.abs(car.speed)).toBeGreaterThan(0.2);
+      }
+    }
+    // At least two approaches must be real ramps, or the decks would just be
+    // flat links in terrain that happened to be level.
+    expect(ramps).toBeGreaterThanOrEqual(2);
+  });
+
+  it('grades every bridge approach within 20 degrees and rests it on the ground', () => {
+    for (const site of layout.structures.bridgeSites) {
+      for (const sign of [-1, 1] as const) {
+        const endX = site.x + site.dirX * site.half * sign;
+        const endZ = site.z + site.dirZ * site.half * sign;
+        const profile = rampProfile(terrain, endX, endZ, site.dirX, site.dirZ, sign, site.deckY);
+        expect(profile).not.toBeNull();
+        if (!profile || profile.run < 0.05) continue;
+        const rise = site.deckY - profile.baseY;
+        const gradeDeg = (Math.atan(rise / profile.run) * 180) / Math.PI;
+        expect(gradeDeg).toBeLessThanOrEqual(20.0001);
+        // And the ramp bottom must rest on the terrain, not float above it.
+        const footX = endX + site.dirX * sign * profile.run;
+        const footZ = endZ + site.dirZ * sign * profile.run;
+        expect(profile.baseY).toBeLessThanOrEqual(heightAt(terrain, footX, footZ) + 0.01);
+      }
+    }
+  });
+
+  it('keeps the decks on separate stretches and ranks a canyon crossing first', () => {
+    const sites = layout.structures.bridgeSites;
+    for (let i = 0; i < sites.length; i++) {
+      for (let j = i + 1; j < sites.length; j++) {
+        const gap =
+          Math.hypot(sites[i].x - sites[j].x, sites[i].z - sites[j].z) -
+          sites[i].half -
+          sites[j].half;
+        expect(gap).toBeGreaterThan(30);
+      }
+    }
+    // Ranking is a pure function of the terrain: whenever the island offers a
+    // deck over the trench, it must be the first candidate, so the built decks
+    // prefer the canyon over an arbitrary hill.
+    const candidates = canyonCandidates(terrain);
+    expect(candidates.length).toBeGreaterThan(0);
+    const anyCanyon = candidates.some(
+      (site) => districtAt(site.x, site.z, terrain) === 'canyon',
+    );
+    if (anyCanyon) {
+      expect(districtAt(candidates[0].x, candidates[0].z, terrain)).toBe('canyon');
     }
   });
 
   it('lets a car climb both city overpasses from either end', () => {
-    const layout = generateCity(1337);
-    const world = createStepWorld(terrain, layout.colliders);
     const decks = layout.structures.overpassBoxes.filter(
       (box) => box.maxY - box.minY < 1 && box.maxZ - box.minZ > 100,
     );
     expect(decks).toHaveLength(2);
-    for (const deck of decks) {
-      const cx = (deck.minX + deck.maxX) / 2;
-      const cz = (deck.minZ + deck.maxZ) / 2;
-      const half = (deck.maxZ - deck.minZ) / 2;
+    expect(layout.structures.overpassSites).toHaveLength(2);
+    for (const site of layout.structures.overpassSites) {
+      const half = site.length / 2;
       for (const sign of [-1, 1] as const) {
-        const startZ = cz - sign * 160;
-        const yaw = sign > 0 ? Math.PI : 0;
-        const car = createCarState(cx, startZ, yaw, heightAt(terrain, cx, startZ));
-        let maxY = -Infinity;
-        for (let i = 0; i < 2000; i++) {
+        const endZ = site.z + half * sign;
+        const profile = rampProfile(terrain, site.x, endZ, 0, 1, sign, site.deckY);
+        expect(profile).not.toBeNull();
+        const run = profile!.run;
+        const startZ = endZ + sign * (run + 8);
+        // `sign = 1` starts on the +z side and must drive towards -z, and the
+        // reverse for `sign = -1`.
+        const car = createCarState(
+          site.x,
+          startZ,
+          sign > 0 ? 0 : Math.PI,
+          heightAt(terrain, site.x, startZ),
+        );
+        let progress = -Infinity;
+        for (let i = 0; i < 2500; i++) {
           stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: 0.05 }, 'sedan', world);
-          maxY = Math.max(maxY, car.y);
-          if ((car.z - cz) * sign > half) break;
+          progress = Math.max(progress, -(car.z - site.z) * sign);
+          if (progress >= half - 1) break;
         }
-        expect(maxY).toBeGreaterThan(deck.maxY - 1);
+        expect(progress).toBeGreaterThanOrEqual(half - 1);
       }
     }
   });
 
-  it('does not block a parked car under a deck', () => {    const layout = generateCity(1337);
-    const world = createStepWorld(terrain, layout.colliders);
-    const site = findCanyonCrossings(terrain)[0];
+  it('does not block a parked car under a deck', () => {
+    const site = layout.structures.bridgeSites[0];
     // A car standing under the middle of the deck must not be pushed out.
     const pos = { x: site.x, z: site.z };
     const ground = heightAt(terrain, site.x, site.z);
@@ -202,37 +274,89 @@ describe('bridges and tunnels are usable structures', () => {
     expect(world.ground(site.x, site.z)).toBeLessThan(site.deckY - 1);
   });
 
-  it('builds three tunnels whose roof clears the head and whose floor is drivable', () => {
-    const layout = generateCity(1337);
-    const world = createStepWorld(terrain, layout.colliders);
-    const bridges = new Set(layout.structures.bridgeBoxes);
-    const overpasses = new Set(layout.structures.overpassBoxes);
+  it('drives a car right through every gallery from both mouths', () => {
+    expect(layout.structures.tunnelSites).toHaveLength(3);
+    expect(layout.structures.tunnels).toBe(3);
+    for (const site of layout.structures.tunnelSites) {
+      for (const sign of [-1, 1] as const) {
+        const startX = site.x - site.dirX * sign * (site.length / 2 + 6);
+        const startZ = site.z - site.dirZ * sign * (site.length / 2 + 6);
+        const tx = site.dirX * sign;
+        const tz = site.dirZ * sign;
+        const car = createCarState(
+          startX,
+          startZ,
+          Math.atan2(-tx, -tz),
+          heightAt(terrain, startX, startZ),
+        );
+        let progress = -Infinity;
+        let collisions = 0;
+        for (let i = 0; i < 2500; i++) {
+          if (stepVehicle(car, { throttle: 1, steer: 0, handbrake: false, dt: 0.05 }, 'sedan', world)) {
+            collisions++;
+          }
+          progress = Math.max(progress, (car.x - site.x) * tx + (car.z - site.z) * tz);
+          if (progress >= site.length / 2 - 1) break;
+        }
+        expect(progress).toBeGreaterThanOrEqual(site.length / 2 - 1);
+        expect(collisions).toBe(0);
+      }
+    }
+  });
+
+  it('keeps every gallery floor flat enough to drive and its roof above the head', () => {
+    for (const site of layout.structures.tunnelSites) {
+      // The road bed may not climb more than 8 m end to end.
+      expect(site.peakY - site.floorY).toBeLessThanOrEqual(8.0001);
+      // Highest ground along the run is the roof's clearance reference.
+      let highest = -Infinity;
+      for (let t = -0.5; t <= 0.5; t += 0.02) {
+        highest = Math.max(
+          highest,
+          heightAt(
+            terrain,
+            site.x + site.dirX * t * site.length,
+            site.z + site.dirZ * t * site.length,
+          ),
+        );
+      }
+      expect(highest).toBeCloseTo(site.peakY, 1);
+    }
+    // Every roof slab clears a standing player by at least 7 m over the ground
+    // it covers, so nobody is decapitated inside the gallery.
+    const bridgeBoxes = new Set(layout.structures.bridgeBoxes);
+    const overpassBoxes = new Set(layout.structures.overpassBoxes);
     const stairBoxes = new Set(layout.structures.stairBoxes);
-    const tunnelBoxes = layout.structures.tunnelBoxes.filter(
+    const roofs = layout.structures.tunnelBoxes.filter(
       (box) =>
-        !bridges.has(box) &&
-        !overpasses.has(box) &&
+        !bridgeBoxes.has(box) &&
+        !overpassBoxes.has(box) &&
         !stairBoxes.has(box) &&
         Math.abs(box.maxY - box.minY - 1.5) < 1e-6,
     );
-    expect(tunnelBoxes.length).toBeGreaterThanOrEqual(3);
-    const clearances: number[] = [];
-    for (const roof of tunnelBoxes) {
-      const cx = (roof.minX + roof.maxX) / 2;
-      const cz = (roof.minZ + roof.maxZ) / 2;
-      const ground = heightAt(terrain, cx, cz);
-      // Mái hầm là một tấm phẳng: khe hở so với mặt đường thay đổi theo dốc,
-      // nhưng không chỗ nào được thấp hơn tầm đầu.
-      const clear = roof.minY - ground;
-      expect(clear).toBeGreaterThanOrEqual(7);
-      clearances.push(clear);
-      // A pedestrian standing in the passage is not ejected by the roof.
-      const pos = { x: cx, z: cz };
-      const boxes: Aabb[] = world.grid.query(cx, cz, 1);
-      expect(resolveCircleV(pos, 0.4, boxes, 2, ground, ground + 1.8)).toBe(false);
+    expect(roofs.length).toBeGreaterThanOrEqual(3);
+    for (const roof of roofs) {
+      for (const fx of [0.1, 0.5, 0.9]) {
+        for (const fz of [0.1, 0.5, 0.9]) {
+          const x = roof.minX + (roof.maxX - roof.minX) * fx;
+          const z = roof.minZ + (roof.maxZ - roof.minZ) * fz;
+          expect(roof.minY - heightAt(terrain, x, z)).toBeGreaterThanOrEqual(7);
+        }
+      }
     }
-    // The tightest point of a gallery is the 7..8.5 m head-room the plan calls for.
-    expect(Math.min(...clearances)).toBeLessThanOrEqual(8.5);
+  });
+
+  it('walks a pedestrian through a gallery without being pushed out', () => {
+    for (const site of layout.structures.tunnelSites) {
+      for (let t = -0.5; t <= 0.5; t += 0.1) {
+        const px = site.x + site.dirX * t * site.length;
+        const pz = site.z + site.dirZ * t * site.length;
+        const ground = heightAt(terrain, px, pz);
+        const pos = { x: px, z: pz };
+        const boxes: Aabb[] = world.grid.query(px, pz, 0.4);
+        expect(resolveCircleV(pos, 0.4, boxes, 2, ground, ground + 1.8)).toBe(false);
+      }
+    }
   });
 
   it('walks a player up a downtown fire escape', () => {

@@ -14,6 +14,8 @@ import { clamp, dist2XZ, forwardX, forwardZ, rightX, rightZ, wrapAngle } from '.
 import type { GameEvent, PoliceRow } from '../shared/protocol';
 import { applySpread, castShot, shotDirection } from '../shared/sim/combat';
 import type { ShotTarget } from '../shared/sim/combat';
+import { segmentBlockedByTerrain } from '../shared/terrain';
+import type { TerrainData } from '../shared/terrain';
 import { createPlayerState, stepPlayer } from '../shared/sim/player';
 import type { PlayerMoveState } from '../shared/sim/player';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
@@ -39,6 +41,8 @@ export interface ServerCop {
 export interface PoliceRoomBridge {
   city: CityLayout;
   world: StepWorld;
+  /** Heightfield, so a sightline or a shot over a ridge is stopped by it. */
+  terrain: TerrainData;
   players: Map<number, ServerPlayer>;
   vehicles: Map<number, ServerVehicle>;
   events: GameEvent[];
@@ -577,7 +581,9 @@ export class PoliceManager {
       });
     }
 
-    const hit = castShot(origin, dir, spec.range, targets, room.city.colliders, -cop.id);
+    const hit = castShot(origin, dir, spec.range, targets, room.city.colliders, -cop.id, [], 0, {
+      terrain: room.terrain,
+    });
     room.events.push({
       k: 'shot',
       id: -cop.id,
@@ -614,7 +620,18 @@ export class PoliceManager {
     // colliders per cop per tick is what made 32 units too slow.
     const candidates = room.world.grid.querySegment(x1, z1, x2, z2, 0.2);
     const hit = castShot({ x: x1, y: 1.4, z: z1 }, dir, dist, [], candidates, -1);
-    return hit.kind === 'none';
+    if (hit.kind !== 'none') return false;
+    // The heightfield is not a collider, so a ridge between the two would
+    // otherwise hide nothing: check the ground along the same line.
+    return !segmentBlockedByTerrain(
+      room.terrain,
+      x1,
+      room.world.ground(x1, z1) + 1.4,
+      z1,
+      x2,
+      room.world.ground(x2, z2) + 1.25,
+      z2,
+    );
   }
 
   private despawnCop(cop: ServerCop, room: PoliceRoomBridge): void {

@@ -273,6 +273,9 @@ export function generatePois(
             radius: POI_RADII[kind],
           },
           spot,
+          // Stamp the owning hub so the taxi service never has to infer it from
+          // the order the POIs happen to appear in.
+          kind === 'taxi' ? { hub: CLUSTER_HUBS.findIndex((h) => h.id === hub.id) } : undefined,
         );
       }
     }

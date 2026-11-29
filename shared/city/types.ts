@@ -1,6 +1,7 @@
 import { BOUNTY, CASINO, HEISTS, TAXI } from '../config';
 import type { VehicleType } from '../config';
 import type { Aabb } from '../math';
+import type { BridgeSite, OverpassSite, TunnelSite } from './structures';
 
 /** The eight regions of the asteroid city. Pure geography, no randomness. */
 export const DISTRICT_IDS = [
@@ -146,6 +147,8 @@ export interface PoiPoint {
   spawnPos?: PoiPos;
   /** Safehouse-only garage spot that stores one personal vehicle. */
   garagePos?: PoiPos;
+  /** Taxi-only: index into `CLUSTER_HUBS`, stamped at generation time. */
+  hub?: number;
 }
 
 /** Counts of the drivable/passable structures added on top of the blocks. */
@@ -159,6 +162,10 @@ export interface CityStructures {
   overpassBoxes: Aabb[];
   tunnelBoxes: Aabb[];
   stairBoxes: Aabb[];
+  /** Sites the generator actually chose, so a test drives the real deck. */
+  bridgeSites: BridgeSite[];
+  overpassSites: OverpassSite[];
+  tunnelSites: TunnelSite[];
 }
 
 export interface CityLayout {

@@ -1096,7 +1096,12 @@ export class Game {
   }
 
   private updateFlightAudio(dt: number, self: SelfSnapshot | null): void {
-    const jumpY = self && self.inVehicle === 0 ? self.y : 0;
+    // Height above the ground, not absolute altitude: a player standing on a
+    // 25 m hill would otherwise get free-fall wind on flat feet.
+    const jumpY =
+      self && self.inVehicle === 0 && !self.onGround
+        ? Math.max(0, self.y - (self.groundY ?? 0))
+        : 0;
     const falling = jumpY > 1.2;
     if (!falling) {
       this.audio.wind(0);
@@ -1487,15 +1492,24 @@ export class Game {
       bounties: this.bounties,
       huntedBy: this.bounties.find((entry) => entry.targetId === this.selfId) ?? null,
       interactPrompt,
-      altitude: self?.altitude ?? 0,
+      altitude:
+        inVehicleId !== 0
+          ? self?.altitude ?? 0
+          : Math.max(0, (self?.y ?? 0) - (self?.groundY ?? 0)),
       parachuting: self?.parachuting ?? false,
-      falling: !!self && !self.dead && self.inVehicle === 0 && self.y > 1.2,
+      falling:
+        !!self &&
+        !self.dead &&
+        self.inVehicle === 0 &&
+        !self.onGround &&
+        self.y - (self.groundY ?? 0) > 1.2,
       canDeployChute:
         !!self &&
         !self.dead &&
         self.inVehicle === 0 &&
         !self.parachuting &&
-        (self.vy < -PARACHUTE.minDeployFallSpeed && self.y > PARACHUTE.minDeployHeight),
+        (self.vy < -PARACHUTE.minDeployFallSpeed &&
+          self.y - (self.groundY ?? 0) > PARACHUTE.minDeployHeight),
       clock: formatWorldTime(this.worldTime),
       weatherLabel: weatherLabel(this.weather),
       weatherIcon: weatherIcon(this.weather),

@@ -319,6 +319,18 @@ export interface SelfSnapshot {
   tuning: number;
   /** Altitude of the driven airframe in metres, `0` for cars and on foot. */
   altitude: number;
+  /**
+   * Authoritative ground contact. The terrain is not flat, so a client cannot
+   * infer this from `y`; absent on older servers, where the client falls back to
+   * comparing against its own terrain sample.
+   */
+  onGround?: boolean;
+  /**
+   * Terrain height under the player. The UI derives "how high above the ground"
+   * from `y - groundY`; without it, a player standing on a 25 m hill would read
+   * as airborne. Absent on older servers, clients read `?? 0`.
+   */
+  groundY?: number;
   /** True while the canopy is open and the fall speed is clamped. */
   parachuting: boolean;
   /** Seconds left before another taxi ride is allowed (`0` = ready). */

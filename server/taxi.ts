@@ -46,23 +46,16 @@ export class TaxiManager {
     return findNearestPoi(room.city.pois, x, z, 'taxi', 0.5);
   }
 
-  /** The taxi POI that belongs to a hub, matched by hub index ordinal. */
+  /** The taxi POI that belongs to a hub. */
   private standForHub(room: TaxiRoomBridge, hub: number): PoiPoint | null {
     const cached = this.stands.get(hub);
     if (cached) return cached;
-    const { pois } = room.city;
-    // Taxi stands are generated one per cluster, in `CLUSTER_HUBS` order, so the
-    // nth taxi POI is the nth hub's stand.
-    let seen = -1;
-    for (const poi of pois) {
-      if (poi.kind !== 'taxi') continue;
-      seen += 1;
-      if (seen === hub) {
-        this.stands.set(hub, poi);
-        return poi;
-      }
-    }
-    return null;
+    // Stands carry their hub index from generation, so this lookup does not
+    // depend on the order the POIs were pushed.
+    const stand = room.city.pois.find((poi) => poi.kind === 'taxi' && poi.hub === hub);
+    if (!stand) return null;
+    this.stands.set(hub, stand);
+    return stand;
   }
 
   cooldownLeft(playerId: number, now: number): number {

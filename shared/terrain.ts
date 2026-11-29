@@ -249,9 +249,37 @@ export function slopeAt(
 }
 
 /**
- * Build the asteroid heightfield. Cost is ~130k vertices, so keep it on the
- * boot path and cache the result; do not call it per tick.
+ * True when the heightfield blocks the straight line between two points. Walks
+ * the segment and compares the ray height with the terrain at each step, so a
+ * shot or a sightline over a 27 m ridge is stopped instead of passing through.
+ * `step` is the sampling distance in metres; 2 m is below the 8 m grid and
+ * catches every ridge a bullet would hit.
  */
+export function segmentBlockedByTerrain(
+  t: TerrainData,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  step = 2,
+): boolean {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const length = Math.hypot(dx, dy, dz);
+  if (length < 1e-6) return false;
+  const steps = Math.max(1, Math.ceil(length / Math.max(0.5, step)));
+  for (let i = 1; i < steps; i++) {
+    const f = i / steps;
+    const x = ax + dx * f;
+    const z = az + dz * f;
+    if (!isLand(t, x, z)) continue;
+    if (ay + dy * f < heightAt(t, x, z)) return true;
+  }
+  return false;
+}
 export function generateTerrain(seed: number = DEFAULT_TERRAIN_SEED): TerrainData {
   const half = TERRAIN_M.half;
   const res = TERRAIN_M.res;

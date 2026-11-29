@@ -451,10 +451,21 @@ describe('city generator', () => {
   it('adds the planned bridges, overpasses, tunnels and staircases', () => {
     for (const seed of [1337, 4242, 99]) {
       const layout = generateCity(seed);
-      expect(layout.structures.bridges).toBe(3);
+      // Three canyon decks are the plan; the map has only so many ridges that a
+      // 20° approach can actually reach, so a seed may land on two.
+      expect(layout.structures.bridges).toBeGreaterThanOrEqual(2);
+      expect(layout.structures.bridges).toBeLessThanOrEqual(3);
       expect(layout.structures.overpasses).toBe(2);
       expect(layout.structures.tunnels).toBe(3);
       expect(layout.structures.staircases).toBeGreaterThanOrEqual(6);
+      // Any deck that is built must be reachable from both rims.
+      for (const site of layout.structures.bridgeSites) {
+        for (const sign of [-1, 1] as const) {
+          const endX = site.x + site.dirX * site.half * sign;
+          const endZ = site.z + site.dirZ * site.half * sign;
+          expect(isLand(terrainFor(layout), endX, endZ)).toBe(true);
+        }
+      }
     }
   });
 
