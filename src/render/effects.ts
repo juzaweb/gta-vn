@@ -144,6 +144,9 @@ export class Effects {
   private heistRing: THREE.Mesh | null = null;
   private bountyBeacon: THREE.Mesh | null = null;
   private bountyRing: THREE.Mesh | null = null;
+  private jackpotBeacon: THREE.Mesh | null = null;
+  private jackpotRing: THREE.Mesh | null = null;
+  private jackpotLife = 0;
 
   constructor(private readonly scene: THREE.Scene) {
     this.glowTexture = createGlowTexture();
@@ -354,6 +357,41 @@ export class Effects {
     }
   }
 
+  /** Short pink beacon over the casino after a jackpot win. */
+  jackpot(x: number, z: number): void {
+    if (!this.jackpotBeacon) {
+      const geo = new THREE.CylinderGeometry(0.7, 1.1, 40, 16, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xe879f9,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.jackpotBeacon = new THREE.Mesh(geo, mat);
+      this.scene.add(this.jackpotBeacon);
+
+      const ringGeo = new THREE.RingGeometry(5.2, 6.2, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xe879f9,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.jackpotRing = new THREE.Mesh(ringGeo, ringMat);
+      this.scene.add(this.jackpotRing);
+    }
+    this.jackpotLife = 4;
+    this.jackpotBeacon.visible = true;
+    this.jackpotBeacon.position.set(x, 20, z);
+    if (this.jackpotRing) {
+      this.jackpotRing.visible = true;
+      this.jackpotRing.position.set(x, 0.1, z);
+    }
+  }
+
   tracer(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): void {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute(
@@ -443,6 +481,18 @@ export class Effects {
 
   update(dt: number, focus?: { x: number; z: number }): void {
     if (focus) this.rain.update(dt, focus.x, focus.z);
+    if (this.jackpotLife > 0) {
+      this.jackpotLife = Math.max(0, this.jackpotLife - dt);
+      const pulse = 0.18 + Math.abs(Math.sin(this.jackpotLife * 6)) * 0.22;
+      if (this.jackpotBeacon) {
+        (this.jackpotBeacon.material as THREE.MeshBasicMaterial).opacity = pulse;
+        this.jackpotBeacon.visible = this.jackpotLife > 0;
+      }
+      if (this.jackpotRing) {
+        (this.jackpotRing.material as THREE.MeshBasicMaterial).opacity = pulse + 0.45;
+        this.jackpotRing.visible = this.jackpotLife > 0;
+      }
+    }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const fx = this.tracers[i];
       fx.life -= dt;
@@ -544,5 +594,18 @@ export class Effects {
       (this.bountyRing.material as THREE.Material).dispose();
       this.bountyRing = null;
     }
+    if (this.jackpotBeacon) {
+      this.scene.remove(this.jackpotBeacon);
+      this.jackpotBeacon.geometry.dispose();
+      (this.jackpotBeacon.material as THREE.Material).dispose();
+      this.jackpotBeacon = null;
+    }
+    if (this.jackpotRing) {
+      this.scene.remove(this.jackpotRing);
+      this.jackpotRing.geometry.dispose();
+      (this.jackpotRing.material as THREE.Material).dispose();
+      this.jackpotRing = null;
+    }
+    this.jackpotLife = 0;
   }
 }

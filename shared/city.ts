@@ -1,4 +1,4 @@
-import { BOUNTY, HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
+import { BOUNTY, CASINO, HEISTS, MAX_VEHICLES, SAFEHOUSE_CONFIG, WORLD } from './config';
 import type { VehicleType } from './config';
 import { makeAabb, pointInsideAabb } from './math';
 import type { Aabb } from './math';
@@ -59,6 +59,7 @@ export type PoiKind =
   | 'bank'
   | 'fence'
   | 'bounty'
+  | 'casino'
   | 'helipad';
 
 export interface PoiPos {
@@ -361,10 +362,12 @@ function pickHelipads(
     if (Math.abs(lot.x) > limit || Math.abs(lot.z) > limit) continue;
     const blocked = colliders.some((box) => pointInsideAabb(lot.x, lot.z, box, HELIPAD_RADIUS + 1));
     if (blocked) continue;
-    // A shop kiosk or safehouse already standing on this lot wins the spot.
-    const taken = pois.some(
-      (poi) => Math.hypot(poi.x - lot.x, poi.z - lot.z) < HELIPAD_RADIUS + poi.radius + 2,
-    );
+    // A shop kiosk or safehouse already standing on this lot wins the spot; the
+    // casino keeps its full 24 m clearance so the two beacons never overlap.
+    const taken = pois.some((poi) => {
+      const gap = poi.kind === 'casino' ? 24 : HELIPAD_RADIUS + poi.radius + 2;
+      return Math.hypot(poi.x - lot.x, poi.z - lot.z) < gap;
+    });
     if (taken) continue;
     const tooClose = picked.some(
       (pad) => Math.hypot(pad.x - lot.x, pad.z - lot.z) < HELIPAD_RADIUS * 8,
@@ -662,7 +665,46 @@ export function generatePois(
     });
   }
 
+  const casinoSpot = findCasinoSpot(blocks, colliders, used, size);
+  if (casinoSpot) {
+    pois.push({
+      id: nextId++,
+      kind: 'casino',
+      name: 'Casino Lucky Seven',
+      x: casinoSpot.x,
+      z: casinoSpot.z,
+      yaw: 0,
+      radius: CASINO.poiRadius,
+    });
+  }
+
   return pois;
+}
+
+/** Scans open lot/park ground for a casino pad clear of buildings and other POIs. */
+function findCasinoSpot(
+  blocks: CityBlock[],
+  colliders: Aabb[],
+  used: readonly PoiPos[],
+  size: number,
+): PoiPos | null {
+  const limit = size / 2 - 3;
+  const step = 4;
+  for (const block of blocks) {
+    if (block.kind !== 'lot' && block.kind !== 'park') continue;
+    const half = block.w / 2 - 2;
+    for (let dx = -half; dx <= half; dx += step) {
+      for (let dz = -half; dz <= half; dz += step) {
+        const x = Math.round((block.x + dx) * 10) / 10;
+        const z = Math.round((block.z + dz) * 10) / 10;
+        if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
+        if (!freeSpot(colliders, size, x, z, 4)) continue;
+        if (used.some((poi) => Math.hypot(poi.x - x, poi.z - z) < 24)) continue;
+        return { x, z };
+      }
+    }
+  }
+  return null;
 }
 
 const cityCache = new Map<number, CityLayout>();

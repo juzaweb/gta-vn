@@ -121,7 +121,9 @@ export class MinimapRenderer {
                         ? '#f0b429'
                         : poi.kind === 'bounty'
                           ? '#ff4d3d'
-                          : '#ff7b00';
+                          : poi.kind === 'casino'
+                            ? '#e879f9'
+                            : '#ff7b00';
       if (poi.kind === 'safehouse') continue;
       const label =
         poi.kind === 'ammu'
@@ -140,7 +142,9 @@ export class MinimapRenderer {
                       ? 'H'
                       : poi.kind === 'bounty'
                         ? '$'
-                        : 'D';
+                        : poi.kind === 'casino'
+                          ? 'C'
+                          : 'D';
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);

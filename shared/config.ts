@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 10;
 
 export const SERVER_PORT = 3001;
 export const DEFAULT_STATIC_DIR = 'dist';
@@ -647,6 +647,20 @@ export const BOUNTY = {
 
 /** Chat command that places a bounty, e.g. `/santlung Biker 800`. */
 export const BOUNTY_CHAT_COMMAND = '/santlung';
+
+export const CASINO = {
+  poiRadius: 4.5,
+  interactionRadius: 1.5,
+  exchangeAmounts: [100, 500, 1000] as readonly number[],
+  stakes: [50, 100, 250] as readonly number[],
+  maxChips: 50000,
+  rollCooldownSec: 0.9,
+  maxPayout: 5000,
+  reelWeights: [20, 20, 18, 16, 12, 9, 5] as readonly number[],
+  payouts: { tripleSeven: 15, tripleSame: 5, twoSevens: 3, pair: 2, miss: 0 },
+  jackpotBroadcastMin: 1000,
+  wheelSlots: 37,
+} as const;
 
 export type WeatherKind = 'clear' | 'rain' | 'fog';
 

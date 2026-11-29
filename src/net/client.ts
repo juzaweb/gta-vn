@@ -1,5 +1,7 @@
 import type { TuningItem } from '../../shared/config';
 import type {
+  CasinoAction,
+  CasinoMessage,
   ChatMessage,
   ClientMessage,
   ErrorMessage,
@@ -15,6 +17,12 @@ import type {
 } from '../../shared/protocol';
 
 export type NetStatus = 'idle' | 'connecting' | 'online' | 'reconnecting' | 'offline';
+
+export interface CasinoRequest {
+  amount?: number;
+  stake?: number;
+  color?: 'red' | 'black';
+}
 
 export interface GangRequest {
   action: GangAction;
@@ -212,6 +220,14 @@ export class NetClient {
 
   sendSafehouse(action: SafehouseAction, poi: number): void {
     this.send({ t: 'safehouse', action, poi });
+  }
+
+  sendCasino(action: CasinoAction, request: CasinoRequest = {}): void {
+    const message: CasinoMessage = { t: 'casino', action };
+    if (request.amount !== undefined) message.amount = request.amount;
+    if (request.stake !== undefined) message.stake = request.stake;
+    if (request.color !== undefined) message.color = request.color;
+    this.send(message);
   }
 
   disconnect(): void {

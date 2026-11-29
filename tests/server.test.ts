@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { generateCity } from '../shared/city';
 import {
+  CASINO,
   GANG_COLORS,
   GANG_CREATE_COST,
   NITRO,
@@ -358,6 +359,7 @@ describe('game room', () => {
       yaw: 0,
       armor: 0,
       unlockedWeapons: 3,
+      chips: 0,
     });
     const room = new GameRoom(store);
     const player = room.addPlayer(fakeConnection([]), TOKEN_A, 'Stuck');
@@ -720,10 +722,12 @@ describe('game room', () => {
       expect(loaded.money).toBe(777);
       expect(loaded.armor).toBe(0);
       expect(loaded.unlockedWeapons).toBe(3);
-      store.save({ ...loaded, armor: 80, unlockedWeapons: 7 });
+      expect(loaded.chips).toBe(0);
+      store.save({ ...loaded, armor: 80, unlockedWeapons: 7, chips: 1200 });
       const reloaded = store.load(TOKEN_A, 'Legacy');
       expect(reloaded.armor).toBe(80);
       expect(reloaded.unlockedWeapons).toBe(7);
+      expect(reloaded.chips).toBe(1200);
       store.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -1512,6 +1516,8 @@ describe('game server integration', () => {
     const welcomeA = await a.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
     const welcomeB = await b.waitFor((m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome');
     expect(welcomeA.id).not.toBe(welcomeB.id);
+    expect(welcomeA.profile.chips).toBe(0);
+    expect(welcomeB.profile.chips).toBe(0);
     expect(welcomeB.roster.some((entry) => entry.name === 'Anh A')).toBe(true);
 
     const start = welcomeA.spawn;
@@ -1540,6 +1546,7 @@ describe('game server integration', () => {
     });
     expect(moved.self.id).toBe(welcomeA.id);
     expect(moved.self.seq).toBeGreaterThanOrEqual(12);
+    expect(moved.self.chips).toBe(0);
 
     const seesA = await b.waitFor((m): m is SnapshotMessage => {
       if (m.t !== 'snap') return false;
@@ -1554,6 +1561,51 @@ describe('game server integration', () => {
       expect(chat.text).toBe('Chào thành phố!');
       expect(chat.name).toBe('Anh A');
     }
+  });
+
+  it('syncs chips over the wire and restores them after a reconnect', async () => {
+    server = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dbFile: ':memory:',
+      staticDir: 'dist',
+      tickMs: 20,
+      logger: () => undefined,
+    });
+    const room = server.room;
+
+    const a = await TestClient.connect(server.port);
+    clients.push(a);
+    a.join(TOKEN_A, 'Chip');
+    const welcome = await a.waitFor(
+      (m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome',
+    );
+    expect(welcome.profile.chips).toBe(0);
+
+    const player = room.players.get(welcome.id)!;
+    player.money = 500;
+    const casino = room.city.pois.find((poi) => poi.kind === 'casino')!;
+    player.move.x = casino.x;
+    player.move.z = casino.z;
+    a.send({ t: 'casino', action: 'buy', amount: 500 });
+
+    const bought = await a.waitFor(
+      (m): m is SnapshotMessage =>
+        m.t === 'snap' && m.self.id === welcome.id && (m.self.chips ?? 0) === 500,
+    );
+    expect(bought.self.money).toBe(0);
+
+    a.close();
+    clients = clients.filter((client) => client !== a);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    const again = await TestClient.connect(server.port);
+    clients.push(again);
+    again.join(TOKEN_A, 'Chip');
+    const welcomeAgain = await again.waitFor(
+      (m): m is Extract<ServerMessage, { t: 'welcome' }> => m.t === 'welcome',
+    );
+    expect(welcomeAgain.profile.chips).toBe(500);
   });
 
   it('keeps the connection alive on invalid input and removes players on disconnect', async () => {
@@ -1679,6 +1731,149 @@ describe('bounty hunting over the wire', () => {
     expect(hunterPlayer.money).toBe(moneyBefore + PLAYER.killReward + 800);
     // Only the "shooting at a player" star remains; the bounty kill adds none.
     expect(hunterPlayer.wanted).toBe(1);
+  });
+});
+
+describe('casino', () => {
+  const CASINO_TOKEN = 'dddddddddddddddddddd';
+
+  interface CasinoHarness {
+    store: ProfileStore;
+    room: GameRoom;
+    advance(seconds: number): void;
+  }
+
+  /** The first random draw seeds the weather; the rest feed the casino RNG. */
+  function casinoHarness(values: number[]): CasinoHarness {
+    const store = new ProfileStore(':memory:');
+    let clock = 1000;
+    let calls = 0;
+    const random = (): number => {
+      const index = calls++;
+      if (index === 0) return 0.5;
+      return values[index - 1] ?? 0.1;
+    };
+    const room = new GameRoom(store, () => clock, random);
+    return { store, room, advance: (seconds: number) => (clock += seconds) };
+  }
+
+  function placeAtCasino(room: GameRoom, player: ServerPlayer): void {
+    const casino = room.city.pois.find((poi) => poi.kind === 'casino')!;
+    player.move.x = casino.x;
+    player.move.z = casino.z;
+  }
+
+  it('exposes chips in welcome and snapshot, and moves the wallet through buy/slots/cashout', () => {
+    const h = casinoHarness([0.1, 0.1, 0.1]);
+    const messages: ServerMessage[] = [];
+    const player = h.room.addPlayer(fakeConnection(messages), CASINO_TOKEN, 'Gambler');
+    player.money = 1000;
+    placeAtCasino(h.room, player);
+
+    expect(h.room.welcomeFor(player).profile.chips).toBe(0);
+    expect(h.room.snapshotFor(player).self.chips).toBe(0);
+
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 500 });
+    expect(player.money).toBe(500);
+    expect(player.chips).toBe(500);
+    expect(h.store.load(CASINO_TOKEN, 'Gambler').chips).toBe(500);
+    expect(h.room.snapshotFor(player).self.chips).toBe(500);
+
+    h.advance(1);
+    h.room.handleCasino(player, { t: 'casino', action: 'slots', stake: 100 });
+    expect(player.chips).toBe(900);
+    expect(h.store.load(CASINO_TOKEN, 'Gambler').chips).toBe(900);
+    const result = h.room.events.find((event) => event.k === 'casino_result');
+    expect(result).toBeDefined();
+    if (result && result.k === 'casino_result') {
+      expect(result.id).toBe(player.id);
+      expect(result.game).toBe('slots');
+      expect(result.stake).toBe(100);
+      expect(result.payout).toBe(500);
+      expect(result.reels).toEqual([0, 0, 0]);
+    }
+
+    h.advance(1);
+    h.room.handleCasino(player, { t: 'casino', action: 'cashout', amount: 500 });
+    expect(player.chips).toBe(400);
+    expect(player.money).toBe(1000);
+    expect(h.store.load(CASINO_TOKEN, 'Gambler').chips).toBe(400);
+    h.store.close();
+  });
+
+  it('keeps chips across a reconnect and gives a fresh session the same wallet', () => {
+    const h = casinoHarness([]);
+    const first = h.room.addPlayer(fakeConnection([]), CASINO_TOKEN, 'Rejoiner');
+    first.money = 800;
+    placeAtCasino(h.room, first);
+    h.room.handleCasino(first, { t: 'casino', action: 'buy', amount: 500 });
+    expect(first.chips).toBe(500);
+
+    h.room.removePlayer(first.id);
+    const messages: ServerMessage[] = [];
+    const reborn = h.room.addPlayer(fakeConnection(messages), CASINO_TOKEN, 'Rejoiner');
+    expect(reborn.chips).toBe(500);
+    expect(reborn.money).toBe(300);
+    const welcome = messages.find((message) => message.t === 'welcome');
+    expect(welcome && welcome.t === 'welcome' ? welcome.profile.chips : undefined).toBe(500);
+    h.store.close();
+  });
+
+  it('rejects casino actions away from the POI, inside a vehicle or while dead', () => {
+    const h = casinoHarness([]);
+    const player = h.room.addPlayer(fakeConnection([]), CASINO_TOKEN, 'Outlaw');
+    player.money = 2000;
+
+    player.move.x = 0;
+    player.move.z = 0;
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    expect(player.chips).toBe(0);
+    expect(player.money).toBe(2000);
+
+    placeAtCasino(h.room, player);
+    player.vehicleId = 999;
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    expect(player.chips).toBe(0);
+
+    player.vehicleId = null;
+    player.dead = true;
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    expect(player.chips).toBe(0);
+    h.store.close();
+  });
+
+  it('enforces the 0.9 s cooldown between consecutive actions', () => {
+    const h = casinoHarness([]);
+    const player = h.room.addPlayer(fakeConnection([]), CASINO_TOKEN, 'Spammer');
+    player.money = 2000;
+    placeAtCasino(h.room, player);
+
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    expect(player.chips).toBe(100);
+    expect(player.money).toBe(1900);
+
+    h.advance(CASINO.rollCooldownSec + 0.1);
+    h.room.handleCasino(player, { t: 'casino', action: 'buy', amount: 100 });
+    expect(player.chips).toBe(200);
+    expect(player.money).toBe(1800);
+    h.store.close();
+  });
+
+  it('broadcasts a jackpot to the city only for a large slot payout', () => {
+    const h = casinoHarness([0.99, 0.99, 0.99]);
+    const player = h.room.addPlayer(fakeConnection([]), CASINO_TOKEN, 'Lucky');
+    placeAtCasino(h.room, player);
+    player.chips = 250;
+
+    h.room.handleCasino(player, { t: 'casino', action: 'slots', stake: 250 });
+    expect(player.chips).toBe(3750);
+    expect(
+      h.room.events.some(
+        (event) => event.k === 'event_msg' && event.text.includes('jackpot'),
+      ),
+    ).toBe(true);
+    h.store.close();
   });
 });
 

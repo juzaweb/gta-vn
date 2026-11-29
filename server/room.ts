@@ -1,6 +1,7 @@
 import {
   BOUNTY,
   BOUNTY_CHAT_COMMAND,
+  CASINO,
   CHAT_MIN_INTERVAL_MS,
   DRIVEBY_WEAPONS,
   GANG,
@@ -39,6 +40,7 @@ import { findNearestPoi, getCity, isPositionFree } from '../shared/city';
 import type { CityLayout, PoiKind, PoiPoint } from '../shared/city';
 import { dist2XZ, rightX, rightZ } from '../shared/math';
 import type {
+  CasinoMessage,
   ChatMessage,
   CivilianRow,
   GameEvent,
@@ -91,6 +93,7 @@ import { advanceWorldTime, nightFactor, pickWeather, weatherDuration } from '../
 import { CIVILIAN_ID_OFFSET, CivilianManager } from './civilians';
 import { BountyManager } from './bounties';
 import type { BountyError } from './bounties';
+import { CasinoManager } from './casino';
 import { FreemodeEventManager } from './events';
 import { HeistManager } from './heists';
 import { MissionManager } from './missions';
@@ -109,6 +112,7 @@ export interface ServerPlayer {
   name: string;
   skin: number;
   money: number;
+  chips: number;
   conn: PlayerConnection;
   move: PlayerMoveState;
   hp: number;
@@ -191,6 +195,7 @@ export class GameRoom {
   readonly freemodeEvents = new FreemodeEventManager();
   readonly heists = new HeistManager();
   readonly bounties = new BountyManager();
+  readonly casino: CasinoManager;
   readonly grenades = new Map<number, GrenadeState>();
   events: GameEvent[] = [];
   tickCount = 0;
@@ -222,6 +227,7 @@ export class GameRoom {
   ) {
     this.now = now;
     this.random = random;
+    this.casino = new CasinoManager(random);
     this.lastTickAt = now();
     this.weatherUntil = this.lastTickAt + weatherDuration(random);
     this.city = getCity();
@@ -309,6 +315,7 @@ export class GameRoom {
       name,
       skin: profile.skin,
       money: profile.money,
+      chips: profile.chips,
       conn,
       move: createPlayerState(x, z, yaw),
       hp: PLAYER.maxHealth,
@@ -382,8 +389,12 @@ export class GameRoom {
 
   saveAll(): void {
     for (const player of this.players.values()) {
-      this.profiles.save(this.profileOf(player));
+      this.savePlayer(player);
     }
+  }
+
+  savePlayer(player: ServerPlayer): void {
+    this.profiles.save(this.profileOf(player));
   }
 
   private seatPosition(vehicle: ServerVehicle, seat: number): { x: number; y: number; z: number } {
@@ -1858,6 +1869,22 @@ export class GameRoom {
     }
   }
 
+  handleCasino(player: ServerPlayer, message: CasinoMessage): void {
+    const atCasino =
+      this.nearestPoi(player.move.x, player.move.z, 'casino', CASINO.interactionRadius) !== null;
+    this.casino.handle(
+      player,
+      message,
+      { now: this.now(), atCasino },
+      {
+        notify: (playerId, text, tone) => this.notify(playerId, text, tone),
+        broadcastEventMsg: (text, tone) => this.broadcastEventMsg(text, tone),
+        savePlayer: () => this.savePlayer(player),
+        events: this.events,
+      },
+    );
+  }
+
   private tickVehicleNitro(vehicle: ServerVehicle, player: ServerPlayer, dt: number): void {
     if (!vehicle.tuning.hasNitro) {
       player.boosting = false;
@@ -2051,6 +2078,7 @@ export class GameRoom {
     this.freemodeEvents.tick(dt, now, this);
     this.heists.tick(dt, now, this);
     this.bounties.tick(now, this);
+    this.casino.tick(now);
     this.tickGrenades(dt);
     this.tickVehicles(dt, now);
     if (this.ramCooldowns.size > 64) {
@@ -2433,7 +2461,7 @@ export class GameRoom {
         worldSize: this.city.size,
         worldVersion: this.city.version,
       },
-      profile: { name: player.name, money: player.money, skin: player.skin },
+      profile: { name: player.name, money: player.money, skin: player.skin, chips: player.chips },
       spawn: { x: r2(player.move.x), z: r2(player.move.z), yaw: player.move.yaw },
       worldTime: r4(this.worldTime),
       weather: this.weather,
@@ -2520,6 +2548,7 @@ export class GameRoom {
       hp: Math.round(player.hp),
       armor: Math.round(player.armor),
       money: Math.round(player.money),
+      chips: player.chips,
       weapon: spec.index,
       weaponsMask: player.loadout.unlocked,
       mag: ammo.mag,
@@ -2667,6 +2696,7 @@ export class GameRoom {
       yaw: player.move.yaw,
       armor: player.armor,
       unlockedWeapons: player.loadout.unlocked,
+      chips: player.chips,
     };
   }
 }

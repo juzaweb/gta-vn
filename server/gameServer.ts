@@ -243,6 +243,9 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
         case 'safehouse':
           room.handleSafehouse(player, message.action, message.poi);
           break;
+        case 'casino':
+          room.handleCasino(player, message);
+          break;
         case 'ping':
           sendSocket(ws, { t: 'pong', ts: message.ts, tick: room.tickCount });
           break;

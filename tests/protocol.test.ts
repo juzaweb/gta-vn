@@ -305,6 +305,63 @@ describe('bounty snapshot validation', () => {
   });
 });
 
+describe('casino messages', () => {
+  it('accepts the four whitelisted actions', () => {
+    const buy = parseClientMessage(JSON.stringify({ t: 'casino', action: 'buy', amount: 100 }));
+    expect(buy.ok).toBe(true);
+    if (buy.ok && buy.msg.t === 'casino') {
+      expect(buy.msg.action).toBe('buy');
+      expect(buy.msg.amount).toBe(100);
+    }
+
+    const cashout = parseClientMessage(
+      JSON.stringify({ t: 'casino', action: 'cashout', amount: 1000 }),
+    );
+    expect(cashout.ok).toBe(true);
+
+    const spin = parseClientMessage(JSON.stringify({ t: 'casino', action: 'slots', stake: 250 }));
+    expect(spin.ok).toBe(true);
+    if (spin.ok && spin.msg.t === 'casino') {
+      expect(spin.msg.action).toBe('slots');
+      expect(spin.msg.stake).toBe(250);
+    }
+
+    const wheel = parseClientMessage(
+      JSON.stringify({ t: 'casino', action: 'redblack', stake: 50, color: 'black' }),
+    );
+    expect(wheel.ok).toBe(true);
+    if (wheel.ok && wheel.msg.t === 'casino') {
+      expect(wheel.msg.color).toBe('black');
+      expect(wheel.msg.stake).toBe(50);
+    }
+  });
+
+  it('rejects unknown actions, bad amounts and bad stakes', () => {
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'spin', stake: 50 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'buy' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'buy', amount: 200 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'buy', amount: -100 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'buy', amount: '100' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'slots' })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'slots', stake: 75 })).ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'slots', stake: 50.5 })).ok).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'casino', action: 'slots', stake: 50, color: 'red' })).ok,
+    ).toBe(false);
+  });
+
+  it('requires a valid roulette colour', () => {
+    expect(parseClientMessage(JSON.stringify({ t: 'casino', action: 'redblack', stake: 50 })).ok).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'casino', action: 'redblack', stake: 50, color: 'green' }))
+        .ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ t: 'casino', action: 'redblack', stake: 50, color: 1 })).ok,
+    ).toBe(false);
+  });
+});
+
 describe('sanitizers', () => {
   it('collapses whitespace and trims names', () => {
     expect(sanitizeName('  Trần   Minh  ')).toBe('Trần Minh');

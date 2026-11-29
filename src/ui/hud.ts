@@ -11,6 +11,7 @@ export interface HudState {
   hp: number;
   armor: number;
   money: number;
+  chips: number;
   weaponLabel: string;
   ammoMode: 'gun' | 'grenade' | 'melee';
   mag: number;
@@ -89,7 +90,10 @@ const TEMPLATE = /* html */ `
         <span class="hud-sep">·</span><span data-el="weather">Trời quang</span>
       </div>
     </div>
-    <div class="hud-money" data-el="money">$0</div>
+    <div class="hud-cash">
+      <div class="hud-chips" data-el="chips">0 chip</div>
+      <div class="hud-money" data-el="money">$0</div>
+    </div>
     <div class="hud-wanted" data-el="wanted">
       <span>★</span><span>★</span><span>★</span><span>★</span><span>★</span>
     </div>
@@ -195,6 +199,7 @@ export class Hud {
   private readonly weatherIconEl: HTMLElement;
   private readonly weatherEl: HTMLElement;
   private readonly moneyEl: HTMLElement;
+  private readonly chipsEl: HTMLElement;
   private readonly wantedEl: HTMLElement;
   private readonly wantedStars: HTMLElement[];
   private readonly killfeed: HTMLElement;
@@ -271,6 +276,7 @@ export class Hud {
     this.weatherIconEl = el(hud, 'weather-icon');
     this.weatherEl = el(hud, 'weather');
     this.moneyEl = el(hud, 'money');
+    this.chipsEl = el(hud, 'chips');
     this.wantedEl = el(hud, 'wanted');
     this.wantedStars = Array.from(this.wantedEl.querySelectorAll('span'));
     this.killfeed = el(hud, 'killfeed');
@@ -348,6 +354,7 @@ export class Hud {
     this.healthFill.dataset.level = hp > 60 ? 'high' : hp > 30 ? 'mid' : 'low';
     this.healthEl.textContent = String(hp);
     this.moneyEl.textContent = `$${state.money.toLocaleString('vi-VN')}`;
+    this.chipsEl.textContent = `${state.chips.toLocaleString('vi-VN')} chip`;
     this.weaponEl.textContent = state.weaponLabel;
     if (state.ammoMode === 'melee') {
       this.magEl.textContent = '∞';

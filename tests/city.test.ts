@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity, getCity, isPositionFree } from '../shared/city';
-import { BOUNTY, HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
+import { BOUNTY, CASINO, HEISTS, SAFEHOUSE_CONFIG } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 
 describe('city generator', () => {
@@ -163,6 +163,25 @@ describe('city generator', () => {
       for (const poi of layout.pois) {
         if (poi.id === board.id) continue;
         expect(Math.hypot(poi.x - board.x, poi.z - board.z)).toBeGreaterThanOrEqual(24);
+      }
+      expect(new Set(layout.pois.map((poi) => poi.id)).size).toBe(layout.pois.length);
+    }
+  });
+
+  it('places one casino POI clear of buildings and other POIs', () => {
+    for (const seed of [1337, 4242, 99]) {
+      const layout = generateCity(seed);
+      const casinos = layout.pois.filter((poi) => poi.kind === 'casino');
+      expect(casinos).toHaveLength(1);
+      const casino = casinos[0];
+      expect(casino.name).toBe('Casino Lucky Seven');
+      expect(casino.radius).toBe(CASINO.poiRadius);
+      expect(isPositionFree(layout, casino.x, casino.z, 4)).toBe(true);
+      expect(Math.abs(casino.x)).toBeLessThan(layout.size / 2);
+      expect(Math.abs(casino.z)).toBeLessThan(layout.size / 2);
+      for (const poi of layout.pois) {
+        if (poi.id === casino.id) continue;
+        expect(Math.hypot(poi.x - casino.x, poi.z - casino.z)).toBeGreaterThanOrEqual(24);
       }
       expect(new Set(layout.pois.map((poi) => poi.id)).size).toBe(layout.pois.length);
     }
