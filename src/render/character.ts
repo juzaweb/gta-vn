@@ -377,14 +377,15 @@ export class Character implements CharacterLike {
     grenadeCap.castShadow = true;
     grenade.add(grenadeBody, grenadeCap);
 
-    void this.weaponMountAllowed;
     void this.bones.get(HEAD_BONE);
   }
 
   dispose(): void {
     this.group.parent?.remove(this.group);
-    this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.mixer.getRoot() as THREE.Object3D);
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.mixer.getRoot());
+    }
     this.nameTexture.dispose();
     this.nameSprite.material.dispose();
   }
