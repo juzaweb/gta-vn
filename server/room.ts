@@ -262,7 +262,7 @@ export class GameRoom {
       this.vehicles.set(id, {
         id,
         type: spot.type,
-        car: createCarState(spot.x, spot.z, spot.yaw),
+        car: createCarState(spot.x, spot.z, spot.yaw, this.world.ground(spot.x, spot.z)),
         heli: null,
         driverId: null,
         passengers: [],
@@ -283,7 +283,7 @@ export class GameRoom {
       this.vehicles.set(id, {
         id,
         type: pad.type,
-        car: createCarState(pad.x, pad.z, pad.yaw),
+        car: createCarState(pad.x, pad.z, pad.yaw, this.world.ground(pad.x, pad.z)),
         heli: createHeliState(pad.x, pad.z, pad.yaw),
         driverId: null,
         passengers: [],
@@ -434,7 +434,7 @@ export class GameRoom {
     const sin = Math.sin(vehicle.car.yaw);
     return {
       x: vehicle.car.x + offset.x * cos + offset.z * sin,
-      y: vehicle.heli ? vehicle.heli.y : 0,
+      y: vehicle.heli ? vehicle.heli.y : vehicle.car.y,
       z: vehicle.car.z - offset.x * sin + offset.z * cos,
     };
   }
@@ -460,7 +460,7 @@ export class GameRoom {
     player.move.vz = 0;
     player.move.vy = 0;
     player.move.parachuting = false;
-    player.move.onGround = position.y <= 0.001;
+    player.move.onGround = vehicle.heli ? vehicle.heli.y <= this.world.ground(position.x, position.z) + 0.01 : !vehicle.car.airborne;
   }
 
   private clearSeat(player: ServerPlayer, vehicle: ServerVehicle): void {
@@ -927,7 +927,7 @@ export class GameRoom {
     this.vehicles.set(id, {
       id,
       type,
-      car: createCarState(garage.x, garage.z, poi.yaw),
+      car: createCarState(garage.x, garage.z, poi.yaw, this.world.ground(garage.x, garage.z)),
       heli: null,
       driverId: null,
       passengers: [],
@@ -1063,12 +1063,12 @@ export class GameRoom {
       }
       player.move.x = car.car.x;
       player.move.z = car.car.z;
-      player.move.y = 0;
+      player.move.y = car.car.y;
       player.move.yaw = car.car.yaw;
       player.move.pitch = msg.pitch;
       player.move.vx = 0;
       player.move.vz = 0;
-      player.move.onGround = true;
+      player.move.onGround = !car.car.airborne;
       return;
     }
 
@@ -1243,7 +1243,7 @@ export class GameRoom {
       vehicleTargets.push({
         id: v.id,
         x: v.car.x,
-        y: v.heli ? v.heli.y : 0,
+        y: v.heli ? v.heli.y : v.car.y,
         z: v.car.z,
         yaw: v.car.yaw,
         width: vSpec.width,
@@ -1738,7 +1738,7 @@ export class GameRoom {
         break;
       }
     }
-    player.move.y = vehicle.heli ? vehicle.heli.y : 0;
+    player.move.y = vehicle.heli ? vehicle.heli.y : vehicle.car.y;
     player.move.vx = 0;
     player.move.vz = 0;
     player.move.vy = 0;
@@ -2273,7 +2273,7 @@ export class GameRoom {
         this.vehicles.set(id, {
           id,
           type: spot.type,
-          car: createCarState(spot.x, spot.z, spot.yaw),
+          car: createCarState(spot.x, spot.z, spot.yaw, this.world.ground(spot.x, spot.z)),
           heli: null,
           driverId: null,
           passengers: [],
@@ -2427,7 +2427,7 @@ export class GameRoom {
 
     const ex = vehicle.car.x;
     const ez = vehicle.car.z;
-    const ey = vehicle.heli ? vehicle.heli.y : 0;
+    const ey = vehicle.heli ? vehicle.heli.y : vehicle.car.y;
     if (vehicle.heli) {
       vehicle.heli.y = 0;
       vehicle.heli.vx = 0;
@@ -2657,7 +2657,7 @@ export class GameRoom {
         vehicle.id,
         VEHICLES[vehicle.type].index,
         r2(vehicle.car.x),
-        r2(vehicle.heli ? vehicle.heli.y : 0),
+        r2(vehicle.heli ? vehicle.heli.y : vehicle.car.y),
         r2(vehicle.car.z),
         r2(vehicle.car.yaw),
         r2(vehicle.car.speed),
@@ -2667,8 +2667,8 @@ export class GameRoom {
         this.vehicleLights(vehicle),
         tuningFlags(vehicle.tuning.engineLevel, vehicle.tuning.hasNitro, vehicle.tuning.hasArmor),
         vehicle.tuning.neonColor,
-        r2(vehicle.heli ? vehicle.heli.pitch : 0),
-        r2(vehicle.heli ? vehicle.heli.roll : 0),
+        r2(vehicle.heli ? vehicle.heli.pitch : vehicle.car.pitch),
+        r2(vehicle.heli ? vehicle.heli.roll : vehicle.car.roll),
       ]);
     }
 

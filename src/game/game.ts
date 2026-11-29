@@ -52,7 +52,7 @@ import type {
 } from '../../shared/protocol';
 import type { GangRequest, NetClient, NetStatus } from '../net/client';
 import { SnapshotTimeline } from '../net/interpolation';
-import { Predictor } from '../net/prediction';
+import { Predictor, visualNeedsSnap } from '../net/prediction';
 import { createVehicleVisual } from '../render/car';
 import type { VehicleVisual } from '../render/car';
 import { createCityRender } from '../render/city';
@@ -499,7 +499,7 @@ export class Game {
     const errorX = this.visual.x - target.x;
     const errorY = this.visual.y - target.y;
     const errorZ = this.visual.z - target.z;
-    if (!Number.isFinite(this.visual.x) || errorX * errorX + errorY * errorY + errorZ * errorZ > 16) {
+    if (!Number.isFinite(this.visual.x) || visualNeedsSnap(errorX, errorY, errorZ)) {
       this.visual.set(target.x, target.y, target.z);
     }
     this.carYawVisual = this.predictor.car
@@ -953,8 +953,14 @@ export class Game {
         const selfVehHp = latest.vehicles.get(selfVehicle)?.[8] ?? 100;
         const aircraft = isHeliType(this.predictor.carType);
         const heli = this.predictor.heli;
+        const car = this.predictor.car;
         entry.visual.group.position.set(this.visual.x, this.visual.y, this.visual.z);
-        entry.visual.group.rotation.set(heli?.pitch ?? 0, this.carYawVisual, heli?.roll ?? 0, 'YXZ');
+        entry.visual.group.rotation.set(
+          aircraft ? (heli?.pitch ?? 0) : (car?.pitch ?? 0),
+          this.carYawVisual,
+          aircraft ? (heli?.roll ?? 0) : (car?.roll ?? 0),
+          'YXZ',
+        );
         entry.visual.update(
           dt,
           this.predictor.car?.speed ?? 0,
@@ -971,7 +977,7 @@ export class Game {
         if (headlights) {
           this.sceneBundle.setHeadlights({
             x: this.visual.x,
-            y: 0,
+            y: this.visual.y,
             z: this.visual.z,
             yaw: this.carYawVisual,
           });

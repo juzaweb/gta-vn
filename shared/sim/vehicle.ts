@@ -1,14 +1,34 @@
-import { ENGINE_MULTIPLIERS, MAX_ENGINE_LEVEL, NITRO, VEHICLES } from '../config';
+import { ENGINE_MULTIPLIERS, MAX_ENGINE_LEVEL, NITRO, VEHICLES, VEHICLE_RAMP, VEHICLE_SLOPE } from '../config';
 import type { VehicleType } from '../config';
-import { clamp, damp, forwardX, forwardZ, resolveCircleV, wrapAngle } from '../math';
-import type { StepWorld } from './world';
+import {
+  clamp,
+  damp,
+  forwardX,
+  forwardZ,
+  resolveCircleV,
+  rightX,
+  rightZ,
+  wrapAngle,
+} from '../math';
+import { surfaceHeight } from './world';
+import type { StepWorld, TerrainSlope } from './world';
 
 export interface CarState {
   x: number;
   z: number;
+  /** Wheel contact height: terrain, a bridge deck or a tunnel floor. */
+  y: number;
   yaw: number;
   speed: number;
   steer: number;
+  /** Vertical speed while airborne off a crest. */
+  vy: number;
+  /** Nose attitude along the heading, radians. Positive climbs. */
+  pitch: number;
+  /** Bank from the cross-slope, radians. Positive raises the right side. */
+  roll: number;
+  /** True while the wheels are off the ground. */
+  airborne: boolean;
 }
 
 export interface CarInput {
@@ -51,8 +71,8 @@ export interface TuningMultipliers {
   maxSpeed: number;
 }
 
-export function createCarState(x: number, z: number, yaw: number): CarState {
-  return { x, z, yaw, speed: 0, steer: 0 };
+export function createCarState(x: number, z: number, yaw: number, y = 0): CarState {
+  return { x, z, y, yaw, speed: 0, steer: 0, vy: 0, pitch: 0, roll: 0, airborne: false };
 }
 
 export function engineMultiplier(level: number): number {
@@ -83,6 +103,34 @@ export function tickNitro(charge: number, input: NitroInput): number {
   return clamp(charge + regen * dt, 0, 100);
 }
 
+/** A single step never simulates more than this, so a laggy input cannot skip a crest. */
+const MAX_STEP_DT = 0.05;
+/** Largest downhill drop the wheels can stick to in one step before going airborne. */
+const MAX_SNAP_DOWN = 1.5;
+/** How far the wheels may sit above the sampled surface and still count as on it. */
+const SNAP_TOLERANCE = 0.15;
+/** Minimum implied climb speed that launches the car off a crest, m/s. */
+const LAUNCH_MIN_VY = 0.5;
+/** Below this speed without throttle the car is parked and never creeps downhill. */
+const PARK_SPEED = 0.3;
+
+/** Terrain gradient at a point; flat test worlds fall back to a finite difference. */
+function gradeAt(world: StepWorld, x: number, z: number): TerrainSlope {
+  if (world.slope) return world.slope(x, z);
+  const d = 0.5;
+  const dx = (world.ground(x + d, z) - world.ground(x - d, z)) / (2 * d);
+  const dz = (world.ground(x, z + d) - world.ground(x, z - d)) / (2 * d);
+  return { dx, dz, deg: (Math.atan(Math.hypot(dx, dz)) * 180) / Math.PI };
+}
+
+/**
+ * Drive one tick of a wheeled vehicle on the asteroid terrain.
+ *
+ * The car follows the surface instead of the `y = 0` plane: it stalls on grades
+ * above `VEHICLE_SLOPE.limitDeg`, loses speed climbing under gravity, rolls
+ * over ramp steps no taller than `VEHICLE_RAMP.stepHeight`, launches off a
+ * crest with the vertical speed it built up, and banks into cross-slopes.
+ */
 export function stepVehicle(
   state: CarState,
   input: CarInput,
@@ -94,7 +142,7 @@ export function stepVehicle(
   const multipliers = tuningMultipliers(tuning);
   const maxSpeed = spec.maxSpeed * multipliers.maxSpeed;
   const accel = spec.accel * multipliers.accel;
-  const dt = input.dt;
+  const dt = Math.min(Math.max(input.dt, 0), MAX_STEP_DT);
   const speed = state.speed;
   const absSpeed = Math.abs(speed);
 
@@ -128,6 +176,37 @@ export function stepVehicle(
 
   const fx = forwardX(state.yaw);
   const fz = forwardZ(state.yaw);
+  const rx = rightX(state.yaw);
+  const rz = rightZ(state.yaw);
+  const grade = gradeAt(world, state.x, state.z);
+  const slopeAlong = grade.dx * fx + grade.dz * fz;
+  const slopeCross = grade.dx * rx + grade.dz * rz;
+  const pitchTarget = Math.atan(slopeAlong);
+  const rollTarget = Math.atan(slopeCross);
+  /**
+   * Vertical speed the surface imparts to the wheels this tick: moving
+   * `speed * dt` along a grade changes height by `speed * slopeAlong * dt`.
+   */
+  const surfaceVy = state.speed * slopeAlong;
+  /** What the wheels carried in from the previous tick; a crest hands it on. */
+  const carriedVy = state.vy;
+
+  if (!state.airborne) {
+    // A grade steeper than the wheels allow stalls the climb, but the car is
+    // not glued: on such a face gravity always wins and it slides downhill.
+    const overLimit = grade.deg > VEHICLE_SLOPE.limitDeg;
+    const uphill = state.speed * slopeAlong > 0;
+    if (overLimit && uphill) state.speed = 0;
+
+    // Gravity along the grade: climbing bleeds speed, descending adds it. A
+    // parked car holds its brakes instead of creeping down forever, unless the
+    // face is too steep to hold.
+    if (overLimit || input.throttle !== 0 || Math.abs(state.speed) > PARK_SPEED) {
+      state.speed -= VEHICLE_SLOPE.gravity * Math.sin(pitchTarget) * dt;
+    }
+    if (!overLimit && input.throttle === 0 && Math.abs(state.speed) < PARK_SPEED) state.speed = 0;
+  }
+
   const travel = state.speed * dt;
   const maxSteps = Math.abs(state.speed) > 40 ? 8 : 4;
   const steps = Math.min(maxSteps, Math.max(1, Math.ceil(Math.abs(travel) / 0.5)));
@@ -137,9 +216,27 @@ export function stepVehicle(
   for (let i = 0; i < steps; i++) {
     state.x += fx * step;
     state.z += fz * step;
-    const probe = { x: state.x, z: state.z };
+    // One footprint query serves both the ramp step-up and the wall push-out.
     const boxes = world.grid.query(state.x, state.z, spec.radius);
-    if (resolveCircleV(probe, spec.radius, boxes, 2, 0, spec.height)) {
+    // Ramp treads are ground, not walls: lift the wheels onto a step no taller
+    // than one ramp riser before the circle push-out runs.
+    if (!state.airborne) {
+      const support = surfaceHeight(world, state.x, state.z, state.y, spec.radius, boxes);
+      if (support > state.y && support - state.y <= VEHICLE_RAMP.stepHeight) {
+        state.y = support;
+      }
+    }
+    const probe = { x: state.x, z: state.z };
+    if (
+      resolveCircleV(
+        probe,
+        spec.radius,
+        boxes,
+        2,
+        state.y,
+        state.y + spec.height,
+      )
+    ) {
       collided = true;
       state.x = probe.x;
       state.z = probe.z;
@@ -147,6 +244,46 @@ export function stepVehicle(
       break;
     }
   }
+
+  const groundY = surfaceHeight(world, state.x, state.z, state.y, spec.radius);
+  // Where the wheels would be if they kept following the surface for this tick.
+  const expected = state.y + surfaceVy * dt;
+  if (!state.airborne) {
+    if (groundY >= expected - SNAP_TOLERANCE) {
+      // The surface is under the wheels, uphill, flat or downhill: stick to it
+      // instead of spending ticks in free fall down every slope.
+      state.y = groundY;
+      state.vy = surfaceVy;
+    } else if (carriedVy > LAUNCH_MIN_VY) {
+      // Past a crest the surface falls away faster than gravity can pull the
+      // car down. The climb speed the wheels built up on the way in carries it
+      // over the lip; the face it just crossed may already read downhill.
+      state.vy = carriedVy;
+      state.airborne = true;
+    } else if (state.y - groundY <= MAX_SNAP_DOWN) {
+      state.y = groundY;
+      state.vy = 0;
+    } else {
+      state.vy = 0;
+      state.airborne = true;
+    }
+  }
+  if (state.airborne) {
+    const fallFrom = state.y;
+    state.vy -= VEHICLE_SLOPE.gravity * dt;
+    state.y += state.vy * dt;
+    // Sample the surface from the height the wheels started the tick at, so a
+    // fast fall still lands on a deck it passed through instead of tunnelling.
+    const landY = surfaceHeight(world, state.x, state.z, fallFrom, spec.radius);
+    if (state.y <= landY) {
+      state.y = landY;
+      state.vy = 0;
+      state.airborne = false;
+    }
+  }
+
+  state.pitch = damp(state.pitch, state.airborne ? 0 : pitchTarget, 10, dt);
+  state.roll = damp(state.roll, state.airborne ? 0 : rollTarget, 10, dt);
 
   return collided;
 }

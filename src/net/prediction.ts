@@ -17,6 +17,20 @@ interface PendingStep {
   nitroActive: boolean;
 }
 
+/** Horizontal error, metres, past which the visual is teleported to the prediction. */
+export const VISUAL_SNAP_XZ_SQ = 16;
+/** Vertical error, metres, past which the visual snaps. */
+export const VISUAL_SNAP_Y = 4;
+
+/**
+ * Whether a smoothed visual has drifted too far from the authoritative
+ * prediction. Terrain makes `y` move every tick, so the vertical axis gets its
+ * own threshold instead of sharing the flat 4 m sphere.
+ */
+export function visualNeedsSnap(errorX: number, errorY: number, errorZ: number): boolean {
+  return errorX * errorX + errorZ * errorZ > VISUAL_SNAP_XZ_SQ || Math.abs(errorY) > VISUAL_SNAP_Y;
+}
+
 export class Predictor {
   state: PlayerMoveState;
   car: CarState | null = null;
@@ -128,11 +142,12 @@ export class Predictor {
       this.boosting = step.nitroActive && this.nitro > 0;
       this.state.x = this.car.x;
       this.state.z = this.car.z;
-      this.state.y = 0;
+      this.state.y = this.car.y;
       this.state.yaw = this.car.yaw;
       this.state.vx = 0;
       this.state.vz = 0;
-      this.state.vy = 0;
+      this.state.vy = this.car.vy;
+      this.state.onGround = !this.car.airborne;
       return;
     }
 
@@ -175,11 +190,14 @@ export class Predictor {
         } else {
           this.heli = null;
           if (!this.car) {
-            this.car = createCarState(row[2], row[4], row[5]);
+            this.car = createCarState(row[2], row[4], row[5], row[3]);
           } else {
             this.car.x = row[2];
+            this.car.y = row[3];
             this.car.z = row[4];
             this.car.yaw = row[5];
+            this.car.pitch = row[13] ?? 0;
+            this.car.roll = row[14] ?? 0;
           }
           this.car.speed = row[6];
           this.car.steer = 0;
@@ -228,8 +246,10 @@ export class Predictor {
     if (this.car && this.seat <= 0) {
       this.state.x = this.car.x;
       this.state.z = this.car.z;
-      this.state.y = 0;
+      this.state.y = this.car.y;
       this.state.yaw = this.car.yaw;
+      this.state.vy = this.car.vy;
+      this.state.onGround = !this.car.airborne;
     }
   }
 }

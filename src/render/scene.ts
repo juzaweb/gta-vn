@@ -483,7 +483,7 @@ export function createScene(container: HTMLElement): SceneBundle {
       const fx = forwardX(target.yaw);
       const fz = forwardZ(target.yaw);
       headlight.position.set(target.x + fx * 2.4, target.y + 0.75, target.z + fz * 2.4);
-      headlight.target.position.set(target.x + fx * 24, 0.35, target.z + fz * 24);
+      headlight.target.position.set(target.x + fx * 24, target.y + 0.35, target.z + fz * 24);
       headlight.target.updateMatrixWorld();
       headlight.intensity = 170;
     },

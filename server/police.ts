@@ -281,7 +281,7 @@ export class PoliceManager {
     const vehicle: ServerVehicle = {
       id: vehicleId,
       type: 'police',
-      car: createCarState(pos.x, pos.z, yaw),
+      car: createCarState(pos.x, pos.z, yaw, room.world.ground(pos.x, pos.z)),
       heli: null,
       driverId: -copId,
       passengers: [],
@@ -398,7 +398,8 @@ export class PoliceManager {
         cop.move.x = vehicle.car.x;
         cop.move.z = vehicle.car.z;
       }
-      cop.move.y = 0;
+      cop.move.y = room.world.ground(cop.move.x, cop.move.z);
+      cop.move.onGround = true;
       return;
     }
 
@@ -441,7 +442,7 @@ export class PoliceManager {
 
     cop.move.x = vehicle.car.x;
     cop.move.z = vehicle.car.z;
-    cop.move.y = 0;
+    cop.move.y = vehicle.car.y;
     cop.move.yaw = vehicle.car.yaw;
   }
 

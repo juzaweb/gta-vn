@@ -232,7 +232,7 @@ export class TrafficManager {
       const vehicle: ServerVehicle = {
         id,
         type,
-        car: createCarState(spawn.x, spawn.z, DIR_YAWS[spawn.dir]),
+        car: createCarState(spawn.x, spawn.z, DIR_YAWS[spawn.dir], room.world.ground(spawn.x, spawn.z)),
         heli: null,
         driverId: -(20000 + id),
         passengers: [],

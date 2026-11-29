@@ -41,6 +41,12 @@ export const VEHICLE_SLOPE = {
   gravity: 9.81,
 } as const;
 
+/** Sweet spot for ramp and staircase colliders: one step must be walkable/rollable. */
+export const VEHICLE_RAMP = {
+  /** Tallest ledge a wheel rolls over as if it were continuous ground. */
+  stepHeight: 0.28,
+} as const;
+
 export const PLAYER = {
   radius: 0.4,
   height: 1.8,

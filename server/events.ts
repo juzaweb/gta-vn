@@ -238,7 +238,7 @@ export class FreemodeEventManager {
     const { x, z, dir, roadCoord } = this.truckSpawn;
     const spawnX = dir === 0 ? roadCoord + laneOffset : dir === 2 ? roadCoord - laneOffset : x;
     const spawnZ = dir === 1 ? roadCoord + laneOffset : dir === 3 ? roadCoord - laneOffset : z;
-    const car = createCarState(spawnX, spawnZ, DIR_YAWS[dir]);
+    const car = createCarState(spawnX, spawnZ, DIR_YAWS[dir], room.world.ground(spawnX, spawnZ));
     const vehicle: ServerVehicle = {
       id,
       type: 'truck',
