@@ -4,10 +4,11 @@ import {
   PLAYER_FLAG,
   POLICE,
   VEHICLES,
+  VEHICLE_SLOPE,
   WEAPONS,
 } from '../shared/config';
 import type { WeaponId } from '../shared/config';
-import { isPositionFree } from '../shared/city';
+import { spaceIsFree } from '../shared/city';
 import type { CityLayout } from '../shared/city';
 import { clamp, dist2XZ, forwardX, forwardZ, rightX, rightZ, wrapAngle } from '../shared/math';
 import type { GameEvent, PoliceRow } from '../shared/protocol';
@@ -31,6 +32,8 @@ export interface ServerCop {
   vehicleId: number | null;
   stuckTime: number;
   reverseUntil: number;
+  /** Seconds the chase has been beyond `despawnDist`; disbanded when it adds up. */
+  lostTime: number;
 }
 
 export interface PoliceRoomBridge {
@@ -76,6 +79,7 @@ export class PoliceManager {
   readonly policeVehicles = new Set<number>();
   private nextCopId = 1;
   private spawnAccum = 0;
+  private readonly rowCandidates: Array<{ cop: ServerCop; d: number }> = [];
 
   tick(dt: number, now: number, room: PoliceRoomBridge): void {
     const wantedPlayers: ServerPlayer[] = [];
@@ -112,8 +116,15 @@ export class PoliceManager {
 
       const distSq = dist2XZ(cop.move.x, cop.move.z, target.move.x, target.move.z);
       if (distSq > POLICE.despawnDist * POLICE.despawnDist) {
-        this.despawnCop(cop, room);
-        continue;
+        // A pursuit only dissolves once it has clearly lost the target, so a
+        // fast car does not make the whole chase vanish at the radius line.
+        cop.lostTime += dt;
+        if (cop.lostTime >= POLICE.lostPursuitSec) {
+          this.despawnCop(cop, room);
+          continue;
+        }
+      } else {
+        cop.lostTime = 0;
       }
 
       cop.targetId = target.id;
@@ -127,12 +138,12 @@ export class PoliceManager {
     }
   }
 
-  anyCopSees(player: ServerPlayer, city: CityLayout): boolean {
+  anyCopSees(player: ServerPlayer, room: PoliceRoomBridge): boolean {
     const sightSq = POLICE.sightRadius * POLICE.sightRadius;
     for (const cop of this.cops.values()) {
       if (cop.dead) continue;
       if (dist2XZ(cop.move.x, cop.move.z, player.move.x, player.move.z) > sightSq) continue;
-      if (this.hasLineOfSight(cop.move.x, cop.move.z, player.move.x, player.move.z, city)) {
+      if (this.hasLineOfSight(cop.move.x, cop.move.z, player.move.x, player.move.z, room)) {
         return true;
       }
     }
@@ -185,10 +196,27 @@ export class PoliceManager {
     room.awardRp?.(killer.id, 'copKill', 'copKills');
   }
 
+  /**
+   * Rows for one client: only the nearest `POLICE.maxRows` cops. With the pool
+   * now 32 units across the map, sending every one of them would triple the
+   * snapshot for no visual gain.
+   */
   rowsFor(px: number, pz: number): PoliceRow[] {
-    const rows: PoliceRow[] = [];
+    const within = this.rowCandidates;
+    within.length = 0;
     for (const cop of this.cops.values()) {
-      if (dist2XZ(px, pz, cop.move.x, cop.move.z) > INTEREST_RADIUS_SQ) continue;
+      const d = dist2XZ(px, pz, cop.move.x, cop.move.z);
+      if (d > INTEREST_RADIUS_SQ) continue;
+      within.push({ cop, d });
+    }
+    if (within.length > POLICE.maxRows) {
+      within.sort((a, b) => a.d - b.d);
+      within.length = POLICE.maxRows;
+    }
+
+    const rows: PoliceRow[] = [];
+    for (const entry of within) {
+      const cop = entry.cop;
       let flags = 0;
       if (cop.dead) flags |= PLAYER_FLAG.dead;
       else {
@@ -207,7 +235,11 @@ export class PoliceManager {
         flags,
       ]);
     }
-    return rows;
+    return rows.sort((a, b) => a[0] - b[0]);
+  }
+
+  private isFree(room: PoliceRoomBridge, x: number, z: number, radius: number): boolean {
+    return spaceIsFree(room.world.grid, x, z, radius);
   }
 
   private ensureForces(
@@ -215,7 +247,11 @@ export class PoliceManager {
     now: number,
     room: PoliceRoomBridge,
   ): void {
-    for (const player of wantedPlayers) {
+    // Spawn for the sharpest pursuit first: with a global cap, a five-star chase
+    // must not be starved by eight two-star players grabbing the pool in map order.
+    const ordered = [...wantedPlayers].sort((a, b) => b.wanted - a.wanted);
+
+    for (const player of ordered) {
       const want = desiredForces(player.wanted);
       let activeFoot = 0;
       let activeCars = 0;
@@ -266,6 +302,7 @@ export class PoliceManager {
       vehicleId: null,
       stuckTime: 0,
       reverseUntil: 0,
+      lostTime: 0,
     });
     return true;
   }
@@ -307,6 +344,7 @@ export class PoliceManager {
       vehicleId,
       stuckTime: 0,
       reverseUntil: 0,
+      lostTime: 0,
     });
     return true;
   }
@@ -341,15 +379,25 @@ export class PoliceManager {
       const x = clamp(onXRoad ? roadX : rawX, -half + 6, half - 6);
       const z = clamp(onXRoad ? rawZ : roadZ, -half + 6, half - 6);
 
-      if (!isPositionFree(city, x, z, radius)) continue;
-      let tooClose = false;
-      for (const other of room.players.values()) {
-        if (dist2XZ(other.move.x, other.move.z, x, z) < 30 * 30) {
-          tooClose = true;
+      if (!this.isFree(room, x, z, radius)) continue;
+      if (!room.world.land(x, z)) continue;
+      if (room.world.slope && room.world.slope(x, z).deg > VEHICLE_SLOPE.limitDeg) continue;
+      let crowded = false;
+      for (const player of room.players.values()) {
+        if (dist2XZ(player.move.x, player.move.z, x, z) < 30 * 30) {
+          crowded = true;
           break;
         }
       }
-      if (!tooClose) return { x, z };
+      if (crowded) continue;
+      // Do not stack a fresh car on top of another vehicle.
+      for (const other of room.vehicles.values()) {
+        if (dist2XZ(x, z, other.car.x, other.car.z) < 7 * 7) {
+          crowded = true;
+          break;
+        }
+      }
+      if (!crowded) return { x, z };
     }
     return null;
   }
@@ -391,7 +439,7 @@ export class PoliceManager {
       cop.vehicleId = null;
       const exitX = vehicle.car.x + rightX(vehicle.car.yaw) * 2.4;
       const exitZ = vehicle.car.z + rightZ(vehicle.car.yaw) * 2.4;
-      if (isPositionFree(room.city, exitX, exitZ, PLAYER.radius + 0.1)) {
+      if (this.isFree(room, exitX, exitZ, PLAYER.radius + 0.1)) {
         cop.move.x = exitX;
         cop.move.z = exitZ;
       } else {
@@ -411,9 +459,9 @@ export class PoliceManager {
     const fz = forwardZ(vehicle.car.yaw);
     const probeX = vehicle.car.x + fx * 6.5;
     const probeZ = vehicle.car.z + fz * 6.5;
-    if (!isPositionFree(room.city, probeX, probeZ, 1.5)) {
-      const leftFree = isPositionFree(
-        room.city,
+    if (!this.isFree(room, probeX, probeZ, 1.5)) {
+      const leftFree = this.isFree(
+        room,
         vehicle.car.x + (fx - rightX(vehicle.car.yaw)) * 4.5,
         vehicle.car.z + (fz - rightZ(vehicle.car.yaw)) * 4.5,
         1.4,
@@ -459,7 +507,7 @@ export class PoliceManager {
     const yaw = Math.atan2(-dx, -dz);
     const los =
       dist <= POLICE.sightRadius &&
-      this.hasLineOfSight(cop.move.x, cop.move.z, target.move.x, target.move.z, room.city);
+      this.hasLineOfSight(cop.move.x, cop.move.z, target.move.x, target.move.z, room);
 
     let forward = 0;
     let strafe = 0;
@@ -471,9 +519,9 @@ export class PoliceManager {
       // Simple corner steering if blocked directly ahead
       const aheadX = cop.move.x + forwardX(yaw) * 1.4;
       const aheadZ = cop.move.z + forwardZ(yaw) * 1.4;
-      if (!isPositionFree(room.city, aheadX, aheadZ, PLAYER.radius + 0.1)) {
-        const rightClear = isPositionFree(
-          room.city,
+      if (!this.isFree(room, aheadX, aheadZ, PLAYER.radius + 0.1)) {
+        const rightClear = this.isFree(
+          room,
           cop.move.x + rightX(yaw) * 1.5,
           cop.move.z + rightZ(yaw) * 1.5,
           PLAYER.radius + 0.1,
@@ -555,14 +603,17 @@ export class PoliceManager {
     z1: number,
     x2: number,
     z2: number,
-    city: CityLayout,
+    room: PoliceRoomBridge,
   ): boolean {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const dist = Math.hypot(dx, dz);
     if (dist < 0.5) return true;
     const dir = { x: dx / dist, y: 0, z: dz / dist };
-    const hit = castShot({ x: x1, y: 1.4, z: z1 }, dir, dist, [], city.colliders, -1);
+    // Only the boxes along the sightline can block it; scanning all 5.5k
+    // colliders per cop per tick is what made 32 units too slow.
+    const candidates = room.world.grid.querySegment(x1, z1, x2, z2, 0.2);
+    const hit = castShot({ x: x1, y: 1.4, z: z1 }, dir, dist, [], candidates, -1);
     return hit.kind === 'none';
   }
 

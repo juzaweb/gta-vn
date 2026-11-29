@@ -21,6 +21,7 @@ const POI_MARKERS: Record<PoiPoint['kind'], { color: string; label: string }> = 
   bounty: { color: '#ff4d3d', label: '$' },
   casino: { color: '#e879f9', label: 'C' },
   helipad: { color: '#f0b429', label: 'H' },
+  taxi: { color: '#ffd166', label: 'T' },
 };
 
 const LANDMARK_COLOR = '#e6d7a8';

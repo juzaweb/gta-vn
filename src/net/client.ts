@@ -14,6 +14,7 @@ import type {
   ServerMessage,
   ShopItem,
   SnapshotMessage,
+  TaxiStateMessage,
   WelcomeMessage,
 } from '../../shared/protocol';
 
@@ -42,6 +43,7 @@ export interface NetHandlers {
   onGangState(state: GangStateMessage): void;
   onSafehouseState(state: SafehouseStateMessage): void;
   onProgression(message: ProgressionMessage): void;
+  onTaxiState(message: TaxiStateMessage): void;
 }
 
 const PING_INTERVAL = 3000;
@@ -141,6 +143,9 @@ export class NetClient {
       case 'progression':
         this.handlers.onProgression(message);
         break;
+      case 'taxi_state':
+        this.handlers.onTaxiState(message);
+        break;
       case 'pong': {
         const rtt = Math.max(0, performance.now() - message.ts);
         this.latency = this.latency === 0 ? rtt : this.latency * 0.8 + rtt * 0.2;
@@ -237,6 +242,10 @@ export class NetClient {
 
   sendClaimObjectives(): void {
     this.send({ t: 'objectives', action: 'claim' });
+  }
+
+  sendTaxi(hub: number): void {
+    this.send({ t: 'taxi', hub });
   }
 
   disconnect(): void {

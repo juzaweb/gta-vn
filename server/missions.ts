@@ -1,3 +1,4 @@
+import { CLUSTER_HUBS } from '../shared/city';
 import type { PoiPoint } from '../shared/city';
 import { MISSIONS } from '../shared/config';
 import { dist2XZ } from '../shared/math';
@@ -9,9 +10,25 @@ interface ActiveMission {
   poiId: number;
   x: number;
   z: number;
+  /** Ground height at the objective; kept so mission markers sit on the terrain. */
+  y: number;
   startedAt: number;
   duration: number;
   timeLeft: number;
+}
+
+/** Index of the content hub a point belongs to, or -1 when it is between hubs. */
+function hubIndexOf(x: number, z: number, radius = 200): number {
+  let best = -1;
+  let bestDist = radius * radius;
+  for (let i = 0; i < CLUSTER_HUBS.length; i++) {
+    const d = dist2XZ(x, z, CLUSTER_HUBS[i].x, CLUSTER_HUBS[i].z);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  }
+  return best;
 }
 
 export class MissionManager {
@@ -39,6 +56,7 @@ export class MissionManager {
       poiId: poi.id,
       x: poi.x,
       z: poi.z,
+      y: poi.y,
       startedAt: now,
       duration: MISSIONS.robberyDurationSec,
       timeLeft: MISSIONS.robberyDurationSec,
@@ -64,6 +82,7 @@ export class MissionManager {
       poiId: poi.id,
       x: target.x,
       z: target.z,
+      y: target.y,
       startedAt: now,
       duration: MISSIONS.deliveryDurationSec,
       timeLeft: MISSIONS.deliveryDurationSec,
@@ -76,30 +95,39 @@ export class MissionManager {
     return true;
   }
 
-  private pickDeliveryTarget(origin: PoiPoint, room: GameRoom): { x: number; z: number } {
-    const candidates: Array<{ x: number; z: number; dist: number }> = [];
+  /**
+   * Delivery target: still 200–350 m away, but biased toward POIs in the same
+   * or a neighbouring hub so the trip reads as "across the district" instead of
+   * "teleport past three empty hills". Falls back to parking spots, then to the
+   * farthest reachable POI.
+   */
+  private pickDeliveryTarget(origin: PoiPoint, room: GameRoom): { x: number; z: number; y: number } {
+    const originHub = hubIndexOf(origin.x, origin.z);
+    const candidates: Array<{ x: number; z: number; y: number; dist: number; hub: number }> = [];
     for (const p of room.city.pois) {
       if (p.id === origin.id) continue;
       const d = Math.hypot(p.x - origin.x, p.z - origin.z);
       if (d >= MISSIONS.deliveryMinDist && d <= MISSIONS.deliveryMaxDist) {
-        candidates.push({ x: p.x, z: p.z, dist: d });
+        candidates.push({ x: p.x, z: p.z, y: p.y, dist: d, hub: hubIndexOf(p.x, p.z) });
       }
     }
     if (candidates.length > 0) {
-      const pick = candidates[Math.floor(Math.random() * candidates.length)];
-      return { x: pick.x, z: pick.z };
+      const sameCluster = candidates.filter((c) => c.hub === originHub && originHub !== -1);
+      const pool = sameCluster.length > 0 ? sameCluster : candidates;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      return { x: pick.x, z: pick.z, y: pick.y };
     }
 
-    // Fallback to any distant POI or parking spot
-    let best = { x: origin.x, z: origin.z, dist: 0 };
+    // Fallback to any distant POI or parking spot.
+    let best = { x: origin.x, z: origin.z, y: origin.y, dist: 0 };
     for (const spot of room.city.parking) {
       const d = Math.hypot(spot.x - origin.x, spot.z - origin.z);
       if (d >= MISSIONS.deliveryMinDist && d <= MISSIONS.deliveryMaxDist) {
-        return { x: spot.x, z: spot.z };
+        return { x: spot.x, z: spot.z, y: spot.y };
       }
-      if (d > best.dist) best = { x: spot.x, z: spot.z, dist: d };
+      if (d > best.dist) best = { x: spot.x, z: spot.z, y: spot.y, dist: d };
     }
-    return { x: best.x, z: best.z };
+    return { x: best.x, z: best.z, y: best.y };
   }
 
   onPlayerKilled(victimId: number, killerId: number, room: GameRoom): void {
@@ -189,6 +217,7 @@ export class MissionManager {
       kind: m.kind,
       x: Math.round(m.x * 10) / 10,
       z: Math.round(m.z * 10) / 10,
+      y: Math.round(m.y * 10) / 10,
       timeLeft: Math.round(m.timeLeft * 10) / 10,
       progress: Math.round(progress * 100) / 100,
     };

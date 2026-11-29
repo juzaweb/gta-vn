@@ -452,6 +452,7 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   bounty: 0xff4d3d,
   casino: 0xe879f9,
   helipad: 0xf0b429,
+  taxi: 0xffd166,
 };
 
 function buildPoiGroup(poi: PoiPoint): THREE.Group {

@@ -1,13 +1,15 @@
 import type { CityLayout } from '../shared/city';
-import { FREEMODE_EVENTS, RP_REWARDS, VEHICLES } from '../shared/config';
+import { FREEMODE_EVENTS, RP_REWARDS, VEHICLES, VEHICLE_SLOPE } from '../shared/config';
 import { clamp, dist2XZ, pointInsideAabb, wrapAngle } from '../shared/math';
 import type { FreemodeEventKind, FreemodeEventState } from '../shared/protocol';
+import type { TerrainData } from '../shared/terrain';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { StepWorld } from '../shared/sim/world';
 import type { ServerPlayer, ServerVehicle } from './room';
 
 export interface EventRoomBridge {
   city: CityLayout;
+  terrain: TerrainData;
   world: StepWorld;
   players: Map<number, ServerPlayer>;
   vehicles: Map<number, ServerVehicle>;
@@ -35,29 +37,70 @@ function intersectionCoord(index: number, half: number, pitch: number): number {
 /**
  * Generates a connected sequence of road-intersection checkpoints guaranteed
  * to stay clear of building colliders.
+ *
+ * Every checkpoint must also sit on solid ground a wheel can actually reach, so
+ * the race never drops a gate at the bottom of the canyon or off the coast. The
+ * field is optional: tests and callers without a terrain fall back to the old
+ * flat-grid behaviour.
  */
 export function generateRaceCheckpoints(
   city: CityLayout,
   count: number = FREEMODE_EVENTS.race.checkpointCount,
   rng: () => number = Math.random,
-): Array<{ x: number; z: number }> {
+  world?: StepWorld,
+): Array<{ x: number; z: number; y: number }> {
   const half = city.size / 2;
   const pitch = city.pitch;
   const minIdx = 1;
   const maxGx = Math.max(minIdx, city.blocksX - 1);
   const maxGz = Math.max(minIdx, city.blocksZ - 1);
 
-  // Structures (bridge decks, tunnel roofs) also live in `city.colliders`, so a
-  // grid intersection is only usable when it is clear of every box.
-  const blocked = (x: number, z: number): boolean =>
-    city.colliders.some((box) => pointInsideAabb(x, z, box, 2));
+  // Reject a grid intersection that is inside a structure (bridge deck, tunnel
+  // roof) or on a grade a wheel cannot climb. With a `StepWorld` the collider
+  // grid answers in ~2 µs; without one the linear scan is the fallback.
+  const cache = new Map<string, boolean>();
+  const usable = (gx: number, gz: number): boolean => {
+    const key = `${gx},${gz}`;
+    const known = cache.get(key);
+    if (known !== undefined) return known;
+    const x = intersectionCoord(gx, half, pitch);
+    const z = intersectionCoord(gz, half, pitch);
+    let ok = true;
+    if (world) {
+      if (!world.land(x, z)) ok = false;
+      else if (world.slope && world.slope(x, z).deg > VEHICLE_SLOPE.limitDeg) ok = false;
+      else {
+        const boxes = world.grid.query(x, z, 2);
+        ok = !boxes.some((box) => pointInsideAabb(x, z, box, 2));
+      }
+    } else {
+      ok = !city.colliders.some((box) => pointInsideAabb(x, z, box, 2));
+    }
+    cache.set(key, ok);
+    return ok;
+  };
 
-  const points: Array<{ gx: number; gz: number }> = [];
-  let gx = minIdx + Math.floor(rng() * (maxGx - minIdx + 1));
-  let gz = minIdx + Math.floor(rng() * (maxGz - minIdx + 1));
-  points.push({ gx, gz });
+  const inGrid = (gx: number, gz: number): boolean =>
+    gx >= minIdx && gx <= maxGx && gz >= minIdx && gz <= maxGz;
 
-  const visited = new Set<string>([`${gx},${gz}`]);
+  /** Any usable cell, used to start and to bridge across an empty pocket. */
+  const pickAny = (): { gx: number; gz: number } | null => {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const gx = minIdx + Math.floor(rng() * (maxGx - minIdx + 1));
+      const gz = minIdx + Math.floor(rng() * (maxGz - minIdx + 1));
+      if (usable(gx, gz)) return { gx, gz };
+    }
+    return null;
+  };
+
+  const start = pickAny();
+  if (!start) return [];
+
+  const points: Array<{ gx: number; gz: number }> = [start];
+  const visited = new Set<string>([`${start.gx},${start.gz}`]);
+  let gx = start.gx;
+  let gz = start.gz;
+
   const dirs: ReadonlyArray<[number, number]> = [
     [1, 0],
     [-1, 0],
@@ -71,63 +114,67 @@ export function generateRaceCheckpoints(
       for (const step of [1, 2]) {
         const nx = gx + dx * step;
         const nz = gz + dz * step;
-        if (nx < minIdx || nx > maxGx || nz < minIdx || nz > maxGz) continue;
-        if (!visited.has(`${nx},${nz}`)) {
-          candidates.push({ gx: nx, gz: nz });
-        }
+        if (!inGrid(nx, nz)) continue;
+        if (visited.has(`${nx},${nz}`)) continue;
+        if (usable(nx, nz)) candidates.push({ gx: nx, gz: nz });
       }
     }
 
     if (candidates.length === 0) {
-      for (const [dx, dz] of dirs) {
-        const nx = gx + dx;
-        const nz = gz + dz;
-        if (nx < minIdx || nx > maxGx || nz < minIdx || nz > maxGz) continue;
-        const prev = points[points.length - 2];
-        if (prev && prev.gx === nx && prev.gz === nz) continue;
-        candidates.push({ gx: nx, gz: nz });
-      }
+      // No adjacent usable cell: hop to any unvisited usable cell so the race
+      // still has the planned number of gates rather than silently shrinking.
+      const hop = pickAny();
+      if (!hop || visited.has(`${hop.gx},${hop.gz}`)) break;
+      gx = hop.gx;
+      gz = hop.gz;
+    } else {
+      const pick = candidates[Math.floor(rng() * candidates.length)];
+      gx = pick.gx;
+      gz = pick.gz;
     }
-
-    if (candidates.length === 0) break;
-    const usable = candidates.filter(
-      (candidate) =>
-        !blocked(
-          intersectionCoord(candidate.gx, half, pitch),
-          intersectionCoord(candidate.gz, half, pitch),
-        ),
-    );
-    const pool = usable.length > 0 ? usable : candidates;
-    const pick = pool[Math.floor(rng() * pool.length)];
-    gx = pick.gx;
-    gz = pick.gz;
     visited.add(`${gx},${gz}`);
     points.push({ gx, gz });
   }
 
-  return points.map((pt) => ({
-    x: Math.round(intersectionCoord(pt.gx, half, pitch) * 100) / 100,
-    z: Math.round(intersectionCoord(pt.gz, half, pitch) * 100) / 100,
-  }));
+  return points.map((pt) => {
+    const x = Math.round(intersectionCoord(pt.gx, half, pitch) * 100) / 100;
+    const z = Math.round(intersectionCoord(pt.gz, half, pitch) * 100) / 100;
+    return { x, z, y: world ? world.ground(x, z) : 0 };
+  });
 }
 
 /**
- * Picks a park or parking lot block for a Turf War zone, falling back to city center.
+ * Picks an open plaza, park or container yard for a Turf War zone. A zone has to
+ * be a place a crowd can actually stand, so blocks are chosen by kind first and
+ * then filtered to solid ground.
  */
 export function pickTurfZone(
   city: CityLayout,
   rng: () => number = Math.random,
-): { x: number; z: number; radius: number } {
-  const openBlocks = city.blocks.filter((b) => b.kind === 'park' || b.kind === 'lot');
-  if (openBlocks.length > 0) {
-    const block = openBlocks[Math.floor(rng() * openBlocks.length)];
+  world?: StepWorld,
+): { x: number; z: number; y: number; radius: number } {
+  const openBlocks = city.blocks.filter(
+    (b) =>
+      b.kind === 'park' ||
+      b.kind === 'lot' ||
+      (b.kind === 'build' && (b.archetype === 'plaza' || b.archetype === 'container_yard')),
+  );
+  const usable = world
+    ? openBlocks.filter((block) => world.land(block.x, block.z))
+    : openBlocks;
+  const pool = usable.length > 0 ? usable : openBlocks;
+  if (pool.length > 0) {
+    const block = pool[Math.floor(rng() * pool.length)];
+    const x = Math.round(block.x * 100) / 100;
+    const z = Math.round(block.z * 100) / 100;
     return {
-      x: Math.round(block.x * 100) / 100,
-      z: Math.round(block.z * 100) / 100,
+      x,
+      z,
+      y: world ? world.ground(x, z) : 0,
       radius: FREEMODE_EVENTS.turf.radius,
     };
   }
-  return { x: 0, z: 0, radius: FREEMODE_EVENTS.turf.radius };
+  return { x: 0, z: 0, y: 0, radius: FREEMODE_EVENTS.turf.radius };
 }
 
 function randomIdleDelay(): number {
@@ -151,12 +198,17 @@ export class FreemodeEventManager {
   private readonly truckDamage = new Map<number, number>();
 
   // Race state
-  private checkpoints: Array<{ x: number; z: number }> = [];
+  private checkpoints: Array<{ x: number; z: number; y: number }> = [];
   private readonly raceProgress = new Map<number, number>();
   private readonly raceFinishOrder: number[] = [];
 
   // Turf state
-  private turfZone = { x: 0, z: 0, radius: FREEMODE_EVENTS.turf.radius as number };
+  private turfZone = {
+    x: 0,
+    z: 0,
+    y: 0,
+    radius: FREEMODE_EVENTS.turf.radius as number,
+  };
   private readonly turfScores = new Map<number, number>();
 
   get activeTruckId(): number | null {
@@ -190,19 +242,16 @@ export class FreemodeEventManager {
     this.kind = kind;
 
     if (kind === 'armored_truck') {
-      const half = room.city.size / 2;
-      const pitch = room.city.pitch;
-      const gx = 1 + Math.floor(Math.random() * Math.max(1, room.city.blocksX - 1));
-      const gz = 1 + Math.floor(Math.random() * Math.max(1, room.city.blocksZ - 1));
-      const dir = Math.floor(Math.random() * 4) as 0 | 1 | 2 | 3;
-      const sx = intersectionCoord(gx, half, pitch);
-      const sz = intersectionCoord(gz, half, pitch);
-      const roadCoord = dir === 0 || dir === 2 ? sx : sz;
-      this.truckSpawn = { x: sx, z: sz, dir, roadCoord };
+      this.truckSpawn = this.pickTruckSpawn(room);
     } else if (kind === 'race') {
-      this.checkpoints = generateRaceCheckpoints(room.city);
+      this.checkpoints = generateRaceCheckpoints(
+        room.city,
+        FREEMODE_EVENTS.race.checkpointCount,
+        Math.random,
+        room.world,
+      );
     } else {
-      this.turfZone = pickTurfZone(room.city);
+      this.turfZone = pickTurfZone(room.city, Math.random, room.world);
     }
 
     if (skipAnnounce) {
@@ -221,8 +270,7 @@ export class FreemodeEventManager {
     room.broadcastEventMsg(`[Sự kiện] ${label} (${FREEMODE_EVENTS.announceSec}s)`, 'warn');
   }
 
-  private beginActive(room: EventRoomBridge): void {
-    this.phase = 'active';
+  private beginActive(room: EventRoomBridge): void {    this.phase = 'active';
     if (this.kind === 'armored_truck') {
       this.timer = FREEMODE_EVENTS.armoredTruck.durationSec;
       this.spawnArmoredTruck(room);
@@ -243,6 +291,46 @@ export class FreemodeEventManager {
         'ok',
       );
     }
+  }
+
+  /**
+   * Road intersection for the armoured truck, restricted to intersections that
+   * are on solid ground, clear of structures and on a grade a truck can drive.
+   * Falls back to the whole grid rather than cancelling the event.
+   */
+  private pickTruckSpawn(room: EventRoomBridge): {
+    x: number;
+    z: number;
+    dir: 0 | 1 | 2 | 3;
+    roadCoord: number;
+  } {
+    const half = room.city.size / 2;
+    const pitch = room.city.pitch;
+    const maxGx = Math.max(1, room.city.blocksX - 1);
+    const maxGz = Math.max(1, room.city.blocksZ - 1);
+    let fallback: { x: number; z: number } | null = null;
+
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const gx = 1 + Math.floor(Math.random() * maxGx);
+      const gz = 1 + Math.floor(Math.random() * maxGz);
+      const sx = intersectionCoord(gx, half, pitch);
+      const sz = intersectionCoord(gz, half, pitch);
+      if (!fallback) fallback = { x: sx, z: sz };
+      if (!room.world.land(sx, sz)) continue;
+      if (room.world.slope && room.world.slope(sx, sz).deg > VEHICLE_SLOPE.limitDeg) continue;
+      const dir = Math.floor(Math.random() * 4) as 0 | 1 | 2 | 3;
+      const roadCoord = dir === 0 || dir === 2 ? sx : sz;
+      return { x: sx, z: sz, dir, roadCoord };
+    }
+
+    const anchor = fallback ?? { x: 0, z: 0 };
+    const dir = Math.floor(Math.random() * 4) as 0 | 1 | 2 | 3;
+    return {
+      x: anchor.x,
+      z: anchor.z,
+      dir,
+      roadCoord: dir === 0 || dir === 2 ? anchor.x : anchor.z,
+    };
   }
 
   private spawnArmoredTruck(room: EventRoomBridge): void {
@@ -520,6 +608,7 @@ export class FreemodeEventManager {
         timeLeft,
         x,
         z,
+        y: r2(room.world.ground(x, z)),
         myScore: Math.round(this.truckDamage.get(playerId) ?? 0),
         top,
       };
@@ -529,7 +618,7 @@ export class FreemodeEventManager {
       const total = this.checkpoints.length;
       const progress = this.raceProgress.get(playerId) ?? 0;
       const cpIdx = this.phase === 'announce' ? 0 : Math.min(progress, Math.max(0, total - 1));
-      const cp = this.checkpoints[cpIdx] ?? { x: 0, z: 0 };
+      const cp = this.checkpoints[cpIdx] ?? { x: 0, z: 0, y: 0 };
       const nextCp =
         this.phase === 'active' && progress + 1 < total ? this.checkpoints[progress + 1] : undefined;
       return {
@@ -538,11 +627,13 @@ export class FreemodeEventManager {
         timeLeft,
         x: cp.x,
         z: cp.z,
+        y: cp.y,
         radius: FREEMODE_EVENTS.race.checkpointRadius,
         checkpoint: this.phase === 'announce' ? 0 : progress,
         totalCheckpoints: total,
         nextX: nextCp?.x,
         nextZ: nextCp?.z,
+        nextY: nextCp?.y,
         myScore: progress,
         top,
       };
@@ -554,6 +645,7 @@ export class FreemodeEventManager {
       timeLeft,
       x: this.turfZone.x,
       z: this.turfZone.z,
+      y: this.turfZone.y,
       radius: this.turfZone.radius,
       myScore: Math.floor(this.turfScores.get(playerId) ?? 0),
       top,

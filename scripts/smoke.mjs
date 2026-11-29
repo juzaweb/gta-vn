@@ -416,12 +416,49 @@ const diagnostics = await evaluate(`(() => {
   };
 })()`);
 
+let regionShots = null;
+if (process.env.REGIONS === '1') {
+  // The four signature regions of the asteroid. Coordinates mirror the terrain
+  // landmarks in `shared/city/poi.ts` (harbour bay, crater bowl, canyon axis at
+  // 0.55 rad, downtown centre); the observer camera only moves the view.
+  const regions = [
+    { name: 'downtown', x: 0, z: 0, y: 55, yaw: 0.7, pitch: -0.62, distance: 260 },
+    { name: 'port', x: -700, z: -420, y: null, yaw: 2.2, pitch: -0.28, distance: 110 },
+    { name: 'crater', x: 520, z: 640, y: null, yaw: -0.8, pitch: -0.3, distance: 150 },
+    // The trench runs along (cos 0.55, sin 0.55) and bottoms out near (767, 470).
+    // A high, near-vertical look shows the cut through the plateau.
+    { name: 'canyon', x: 700, z: 428, y: null, yaw: 0.55, pitch: -1.05, distance: 420 },
+  ];
+  const dir = path.resolve(process.env.REGION_DIR ?? 'docs');
+  regionShots = [];
+  // Hold the clock mid-morning so a slow run never drifts into dusk.
+  await evaluate(`(() => { window.__GTA__?.game?.setTimeOverride?.(0.36); return true; })()`);
+  for (const region of regions) {
+    const height = await evaluate(
+      `(() => {
+        const game = window.__GTA__?.game;
+        if (!game) return 0;
+        const y = ${region.y === null ? 'game.world.ground(' + region.x + ',' + region.z + ')' : region.y};
+        game.observeCamera(${region.x}, y, ${region.z}, ${region.yaw}, ${region.pitch}, ${region.distance});
+        return y;
+      })()`,
+    );
+    // Two frames let the shadow camera and streamer settle before the shot.
+    await sleep(600);
+    const shot = await send('Page.captureScreenshot', { format: 'png' });
+    const file = path.join(dir, `smoke-region-${region.name}.png`);
+    writeFileSync(file, Buffer.from(shot.data, 'base64'));
+    regionShots.push({ region: region.name, x: region.x, z: region.z, groundY: height, file });
+  }
+  await evaluate(`(() => { window.__GTA__?.game?.clearObserver?.(); window.__GTA__?.game?.setTimeOverride?.(null); return true; })()`);
+}
+
 const shot = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync(screenshotPath, Buffer.from(shot.data, 'base64'));
 
 console.log(
   JSON.stringify(
-    { appUrl, locked, positionBefore, positionAfter, shootingCheck, vehicleCheck, reconnectCheck, diagnostics, logs, screenshotPath },
+    { appUrl, locked, positionBefore, positionAfter, shootingCheck, vehicleCheck, reconnectCheck, regionShots, diagnostics, logs, screenshotPath },
     null,
     2,
   ),

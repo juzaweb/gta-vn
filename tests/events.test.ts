@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { generateCity } from '../shared/city';
-import { FREEMODE_EVENTS } from '../shared/config';
+import { FREEMODE_EVENTS, VEHICLE_SLOPE } from '../shared/config';
 import { pointInsideAabb } from '../shared/math';
 import { isValidFreemodeEventState } from '../shared/protocol';
+import { createStepWorld } from '../shared/sim/world';
+import { getTerrain } from '../shared/terrain';
 import { generateRaceCheckpoints, pickTurfZone } from '../server/events';
 import { ProfileStore } from '../server/persistence';
 import { GameRoom } from '../server/room';
@@ -24,14 +26,34 @@ describe('Freemode events helpers & validation', () => {
     }
   });
 
-  it('picks a park or lot block for turf war', () => {
+  it('picks an open plaza, park or lot block for turf war', () => {
     const city = generateCity();
     const zone = pickTurfZone(city);
     expect(zone.radius).toBe(FREEMODE_EVENTS.turf.radius);
     const matching = city.blocks.some(
-      (b) => (b.kind === 'park' || b.kind === 'lot') && Math.hypot(b.x - zone.x, b.z - zone.z) < 0.05,
+      (b) =>
+        (b.kind === 'park' ||
+          b.kind === 'lot' ||
+          (b.kind === 'build' && (b.archetype === 'plaza' || b.archetype === 'container_yard'))) &&
+        Math.hypot(b.x - zone.x, b.z - zone.z) < 0.05,
     );
     expect(matching).toBe(true);
+  });
+
+  it('keeps every race checkpoint on drivable ground', () => {
+    const city = generateCity();
+    const world = createStepWorld(getTerrain(city.seed), city.colliders);
+    const checkpoints = generateRaceCheckpoints(
+      city,
+      FREEMODE_EVENTS.race.checkpointCount,
+      Math.random,
+      world,
+    );
+    for (const cp of checkpoints) {
+      expect(world.land(cp.x, cp.z)).toBe(true);
+      expect(cp.y).toBeCloseTo(world.ground(cp.x, cp.z), 5);
+      expect(world.slope!(cp.x, cp.z).deg).toBeLessThanOrEqual(VEHICLE_SLOPE.limitDeg);
+    }
   });
 
   it('validates FreemodeEventState payloads strictly', () => {

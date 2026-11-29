@@ -47,6 +47,7 @@ import type {
   SafehouseStateMessage,
   SelfSnapshot,
   SnapshotMessage,
+  TaxiStateMessage,
   VehicleRow,
   WelcomeMessage,
 } from '../../shared/protocol';
@@ -77,6 +78,7 @@ import { WorldMapUI } from '../ui/map';
 import { ProgressionUI } from '../ui/progression';
 import { SafehouseDialogUI } from '../ui/safehouse';
 import { ShopUI } from '../ui/shop';
+import { TaxiUI } from '../ui/taxi';
 import { TuneUI } from '../ui/tune';
 import { GameAudio, RADIO_CHANNELS } from './audio';
 import { ThirdPersonCamera } from './camera';
@@ -101,6 +103,7 @@ export class Game {
   private readonly hud: Hud;
   private readonly chat: ChatUI;
   private readonly shop: ShopUI;
+  private readonly taxi: TaxiUI;
   private readonly casino: CasinoUI;
   private readonly tune: TuneUI;
   private readonly gang: GangUI;
@@ -198,6 +201,13 @@ export class Game {
         this.input.requestLock();
       },
     });
+    this.taxi = new TaxiUI(container, {
+      onRide: (hub) => this.net.sendTaxi(hub),
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
     this.casino = new CasinoUI(container, {
       onBuy: (amount) => {
         this.net.sendCasino('buy', { amount });
@@ -273,6 +283,7 @@ export class Game {
     this.clearPolice();
     this.clearVehicles();
     this.shop.hide();
+    this.taxi.hide();
     this.casino.hide();
     this.tune.hide();
     this.gang.hide();
@@ -340,11 +351,54 @@ export class Game {
     }
   }
 
+  /**
+   * Dev-only camera observer: freezes the third-person rig and frames `(x, y, z)`
+   * from `yaw`/`pitch` at `distance`. Used by `scripts/smoke.mjs` to photograph a
+   * distant region without moving the player; never called in normal play.
+   */
+  observeCamera(x: number, y: number, z: number, yaw: number, pitch: number, distance = 60): void {
+    const camera = this.sceneBundle.camera;
+    const cosPitch = Math.cos(pitch);
+    const dirX = -Math.sin(yaw) * cosPitch;
+    const dirY = Math.sin(pitch);
+    const dirZ = -Math.cos(yaw) * cosPitch;
+    camera.position.set(x - dirX * distance, y - dirY * distance + 12, z - dirZ * distance);
+    camera.lookAt(x, y, z);
+    this.camera.yaw = yaw;
+    this.camera.pitch = pitch;
+    this.observeTarget = { x, y, z };
+  }
+
+  private observeTarget: { x: number; y: number; z: number } | null = null;
+  /** Dev-only frozen world clock (0..1) so screenshots do not drift into night. */
+  private timeOverride: number | null = null;
+
+  /** Freeze the day/night clock, e.g. `0.35` for mid-morning. Dev only. */
+  setTimeOverride(value: number | null): void {
+    this.timeOverride = value;
+  }
+
+  private applyObserveTarget(): void {
+    if (!this.observeTarget) return;
+    const camera = this.sceneBundle.camera;
+    const { x, y, z } = this.observeTarget;
+    const cosPitch = Math.cos(this.camera.pitch);
+    const dirX = -Math.sin(this.camera.yaw) * cosPitch;
+    const dirY = Math.sin(this.camera.pitch);
+    const dirZ = -Math.cos(this.camera.yaw) * cosPitch;
+    camera.position.set(x - dirX * 60, y - dirY * 60 + 12, z - dirZ * 60);
+    camera.lookAt(x, y, z);
+  }
+
+  /** Resume normal player-following after an observer shot. */
+  clearObserver(): void {
+    this.observeTarget = null;
+  }
+
   handleSnapshot(snapshot: SnapshotMessage): void {
     const view = this.timeline.push(snapshot);
     this.selfSnapshot = snapshot.self;
-    if (snapshot.wt !== undefined) this.worldTime = snapshot.wt;
-    if (snapshot.wx) this.syncWeather(snapshot.wx);
+    if (snapshot.wt !== undefined && this.timeOverride === null) this.worldTime = snapshot.wt;    if (snapshot.wx) this.syncWeather(snapshot.wx);
     const prevEvent = this.freemodeEvent;
     this.freemodeEvent = snapshot.event ?? null;
     if (this.freemodeEvent) {
@@ -384,8 +438,21 @@ export class Game {
     this.chat.addSystem(`Lỗi: ${error.msg}`);
   }
 
-  handleGangState(message: GangStateMessage): void {
-    const previous = this.gangState;
+  /** Opens (or refreshes) the taxi stand dialog from the server's fare list. */
+  handleTaxiState(message: TaxiStateMessage): void {
+    if (!this.running) return;
+    if (!this.taxi.isOpen()) {
+      if (this.anyPanelOpen()) return;
+      this.input.setEnabled(false);
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.taxi.show(message.destinations, message.money, message.cooldown);
+      this.hud.setLockHint(false);
+      return;
+    }
+    this.taxi.sync(message.destinations, message.money, message.cooldown);
+  }
+
+  handleGangState(message: GangStateMessage): void {    const previous = this.gangState;
     this.gangState = message.gang;
     this.gang.sync(message.gang);
     if (!message.gang) {
@@ -530,11 +597,14 @@ export class Game {
       self?.altitude ?? 0,
       self?.parachuting ?? false,
     );
+    // A smoke-test observer overrides the third-person rig for region shots.
+    this.applyObserveTarget();
     this.sceneBundle.followPlayer(this.visual.x, this.visual.y, this.visual.z);
     this.cityRender?.update(this.visual.x, this.visual.y, this.visual.z);
     this.worldMap?.sync(this.visual.x, this.visual.z, this.camera.yaw);
 
     this.worldTime = advanceWorldTime(this.worldTime, dt);
+    if (this.timeOverride !== null) this.worldTime = this.timeOverride;
     const night = nightFactor(this.worldTime);
     this.sceneBundle.setEnvironment(this.worldTime, this.weather, dt);
     this.cityRender?.setNight(night);
@@ -571,6 +641,17 @@ export class Game {
         this.shop.hide();
       } else {
         this.shop.sync(self.money, self.hp, self.armor, self.weaponsMask);
+      }
+    }
+
+    if (this.taxi.isOpen() && self) {
+      const nearTaxi = this.nearestPoi('taxi', 0.5);
+      if (self.dead || self.inVehicle !== 0 || !nearTaxi) {
+        this.taxi.hide();
+      } else {
+        // The destination list and fare are static, so only money and the
+        // cooldown need refreshing from each snapshot.
+        this.taxi.refresh(self.money, self.taxiCooldown ?? 0);
       }
     }
 
@@ -769,11 +850,15 @@ export class Game {
       if (self.heist) {
         this.net.sendInteract();
       } else {
+        const taxiPoi = self.inVehicle === 0 ? this.nearestPoi('taxi', 0.5) : null;
         const casinoPoi = self.inVehicle === 0 ? this.nearestPoi('casino', 0.5) : null;
         const ammu = self.inVehicle === 0 ? this.nearestPoi('ammu', 0.5) : null;
         const customs = self.inVehicle !== 0 ? this.nearestPoi('customs', 0.5) : null;
         const house = self.inVehicle === 0 ? this.nearestPoi('safehouse', 0.5) : null;
-        if (casinoPoi) {
+        if (taxiPoi) {
+          // The server pushes a `taxi_state` after this interact, which opens the dialog.
+          this.net.sendInteract();
+        } else if (casinoPoi) {
           this.openCasino(self);
         } else if (ammu) {
           this.openShop(self);
@@ -1048,6 +1133,7 @@ export class Game {
     return (
       this.chat.isOpen() ||
       this.shop.isOpen() ||
+      this.taxi.isOpen() ||
       this.casino.isOpen() ||
       this.tune.isOpen() ||
       this.gang.isOpen() ||
@@ -1333,7 +1419,9 @@ export class Game {
         interactPrompt = `[E] Giao tiền tại điểm hẹn (${Math.round(heistDist ?? 0)} m)`;
       }
     } else if (nearPoi && self) {
-      if (nearPoi.kind === 'ammu' && self.inVehicle === 0) {
+      if (nearPoi.kind === 'taxi' && self.inVehicle === 0) {
+        interactPrompt = `[E] Bắt taxi · ${nearPoi.name}`;
+      } else if (nearPoi.kind === 'ammu' && self.inVehicle === 0) {
         interactPrompt = '[E] Mở cửa hàng Ammu-Nation';
       } else if (nearPoi.kind === 'spray' && self.inVehicle !== 0) {
         interactPrompt = `[E] Pay 'n' Spray ($${PAY_N_SPRAY.cost}) — Sửa xe & Xóa truy nã`;
@@ -1807,6 +1895,7 @@ export class Game {
     this.shop.dispose();
     this.casino.dispose();
     this.tune.dispose();
+    this.taxi.dispose();
     this.gang.dispose();
     this.safehouse.dispose();
     this.progressionUi.dispose();

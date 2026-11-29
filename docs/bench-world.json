@@ -1,0 +1,51 @@
+{
+  "genCityMs": 140.82,
+  "genTerrainMs": 0,
+  "buildGridMs": 1.28,
+  "content": {
+    "colliders": 5512,
+    "buildings": 4495,
+    "blocks": 768,
+    "pois": 136,
+    "landmarks": 14,
+    "parking": 400,
+    "helipads": 12
+  },
+  "mapSizeM": 2880,
+  "poisPerKm2": 16.4,
+  "gridQueryUs": 0.083,
+  "heightAtUs": 0.03,
+  "slopeAtUs": 0.112,
+  "stepPlayerUs": 0.745,
+  "stepVehicleUs": 0.529,
+  "landFraction": 0.499,
+  "tick": {
+    "msPerTick": 0.873,
+    "budgetMs": 50,
+    "achievedHz": 1145.6,
+    "headroomPct": 98.3,
+    "npc": {
+      "traffic": 128,
+      "trafficCap": 128,
+      "civilians": 240,
+      "civilianCap": 240,
+      "cops": 32,
+      "copCap": 32,
+      "policeCars": 10,
+      "policeCarCap": 12,
+      "vehicles": 550
+    }
+  },
+  "payload": {
+    "bytes": 2940,
+    "kb": 2.87,
+    "kbPerSecond": 57.4,
+    "interestRadius": 200,
+    "rows": {
+      "players": 5,
+      "vehicles": 26,
+      "police": 5,
+      "civilians": 32
+    }
+  }
+}

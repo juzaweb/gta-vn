@@ -2395,3 +2395,23 @@ body {
   color: rgba(200, 209, 219, 0.7);
   text-align: center;
 }
+
+/* Taxi stand dialog: a warm gold accent so it reads apart from the red shop. */
+.taxi-overlay .shop-card {
+  border-color: rgba(255, 209, 102, 0.5);
+}
+
+.taxi-overlay .shop-title {
+  color: #ffd166;
+}
+
+.taxi-overlay .shop-item:hover:not(:disabled) {
+  background: rgba(255, 209, 102, 0.14);
+  border-color: rgba(255, 209, 102, 0.55);
+}
+
+.taxi-hint {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #9fb0c4;
+}

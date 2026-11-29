@@ -8,6 +8,7 @@ import {
   WEAPON_ORDER,
 } from './config';
 import type { TuningItem, WeatherKind } from './config';
+import { CLUSTER_HUBS } from './city/types';
 
 export interface InputMessage {
   t: 'input';
@@ -133,6 +134,36 @@ export interface ObjectivesMessage {
   action: ObjectiveAction;
 }
 
+/**
+ * Paid fast travel. The client only names a destination hub index; the server
+ * owns the fare, the cooldown and the exact teleport spot.
+ */
+export interface TaxiMessage {
+  t: 'taxi';
+  hub: number;
+}
+
+/** One reachable hub, as the taxi dialog lists it. */
+export interface TaxiDestination {
+  hub: number;
+  name: string;
+  x: number;
+  z: number;
+  y: number;
+  fare: number;
+  /** True when this is the hub the passenger is already standing in. */
+  here: boolean;
+}
+
+/** Sent when a player interacts with a taxi stand. */
+export interface TaxiStateMessage {
+  t: 'taxi_state';
+  destinations: TaxiDestination[];
+  money: number;
+  /** Seconds before another ride is allowed (0 = ready). */
+  cooldown: number;
+}
+
 export type ClientMessage =
   | InputMessage
   | JoinMessage
@@ -147,7 +178,8 @@ export type ClientMessage =
   | GangMessage
   | SafehouseMessage
   | CasinoMessage
-  | ObjectivesMessage;
+  | ObjectivesMessage
+  | TaxiMessage;
 
 export type PlayerRow = [
   number,
@@ -189,6 +221,8 @@ export interface MissionSnapshot {
   kind: 'robbery' | 'delivery';
   x: number;
   z: number;
+  /** Ground height at the objective; absent on old servers, clients read `?? 0`. */
+  y?: number;
   timeLeft: number;
   progress: number;
 }
@@ -202,6 +236,8 @@ export interface HeistSnapshot {
   objective: HeistObjective;
   x: number;
   z: number;
+  /** Ground height at the current objective; absent on old servers. */
+  y?: number;
   bankX: number;
   bankZ: number;
   progress: number;
@@ -235,11 +271,15 @@ export interface FreemodeEventState {
   timeLeft: number;
   x: number;
   z: number;
+  /** Ground height at `(x, z)`; absent on old servers, clients read `?? 0`. */
+  y?: number;
   radius?: number;
   checkpoint?: number;
   totalCheckpoints?: number;
   nextX?: number;
   nextZ?: number;
+  /** Ground height at the next checkpoint, matching `nextX`/`nextZ`. */
+  nextY?: number;
   myScore?: number;
   top: Array<[number, string, number]>;
 }
@@ -281,6 +321,8 @@ export interface SelfSnapshot {
   altitude: number;
   /** True while the canopy is open and the fall speed is clamped. */
   parachuting: boolean;
+  /** Seconds left before another taxi ride is allowed (`0` = ready). */
+  taxiCooldown?: number;
   /** Lifetime reputation points, the source of truth for the level. */
   rp: number;
   /** Level derived from `rp`, `1..PROGRESSION.maxLevel`. */
@@ -487,7 +529,8 @@ export type ServerMessage =
   | ErrorMessage
   | GangStateMessage
   | SafehouseStateMessage
-  | ProgressionMessage;
+  | ProgressionMessage
+  | TaxiStateMessage;
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
@@ -723,6 +766,12 @@ export function parseClientMessage(raw: string): ParseResult {
       if (msg.action !== 'claim') return { ok: false, error: 'invalid-objectives-action' };
       return { ok: true, msg: { t: 'objectives', action: 'claim' } };
     }
+    case 'taxi': {
+      if (!isInt(msg.hub) || msg.hub < 0 || msg.hub >= CLUSTER_HUBS.length) {
+        return { ok: false, error: 'invalid-taxi-hub' };
+      }
+      return { ok: true, msg: { t: 'taxi', hub: msg.hub } };
+    }
     case 'ping': {
       if (!isNum(msg.ts)) return { ok: false, error: 'invalid-ping' };
       return { ok: true, msg: { t: 'ping', ts: msg.ts } };
@@ -745,6 +794,8 @@ export function isValidFreemodeEventState(value: unknown): value is FreemodeEven
   }
   if (s.nextX !== undefined && !isNum(s.nextX)) return false;
   if (s.nextZ !== undefined && !isNum(s.nextZ)) return false;
+  if (s.y !== undefined && !isNum(s.y)) return false;
+  if (s.nextY !== undefined && !isNum(s.nextY)) return false;
   if (s.myScore !== undefined && !isNum(s.myScore)) return false;
   if (!Array.isArray(s.top)) return false;
   for (const row of s.top) {
@@ -763,6 +814,7 @@ export function isValidHeistSnapshot(value: unknown): value is HeistSnapshot {
   }
   if (!isNum(s.timeLeft) || s.timeLeft < 0) return false;
   if (!isNum(s.x) || !isNum(s.z) || !isNum(s.bankX) || !isNum(s.bankZ)) return false;
+  if (s.y !== undefined && !isNum(s.y)) return false;
   if (!inRange(s.progress, 0, 1) || !inRange(s.heat, 0, 1)) return false;
   if (!isNum(s.overheat) || s.overheat < 0) return false;
   if (!isBool(s.alarm)) return false;
@@ -785,6 +837,24 @@ export function isValidBountySnapshot(value: unknown): value is BountySnapshot {
   if (!isInt(s.amount) || s.amount < 1) return false;
   if (!isNum(s.timeLeft) || s.timeLeft < 0) return false;
   if (s.mine !== undefined && !isBool(s.mine)) return false;
+  return true;
+}
+
+export function isValidTaxiStateMessage(value: unknown): value is TaxiStateMessage {
+  const s = obj(value);
+  if (!s) return false;
+  if (!Array.isArray(s.destinations) || s.destinations.length === 0) return false;
+  if (!isNum(s.money) || s.money < 0) return false;
+  if (!isNum(s.cooldown) || s.cooldown < 0) return false;
+  for (const entry of s.destinations) {
+    const item = obj(entry);
+    if (!item) return false;
+    if (!isInt(item.hub) || item.hub < 0) return false;
+    if (typeof item.name !== 'string' || item.name.length === 0) return false;
+    if (!isNum(item.x) || !isNum(item.z) || !isNum(item.y)) return false;
+    if (!isInt(item.fare) || item.fare < 0) return false;
+    if (!isBool(item.here)) return false;
+  }
   return true;
 }
 

@@ -463,24 +463,24 @@ Với 2880 m, đi bộ từ cảng về downtown mất **5,5 phút**. Bắt bu�
 
 ### P0 — Nền tảng (bắt buộc trước tất cả)
 
-- [ ] **P0.1** `shared/terrain.ts`: `TerrainData`, `generateTerrain()`, `heightAt()`, `isLand()`, `slopeAt()`. FBM dùng perm-table (không cấp phát trong vòng lặp). Test determinism + độ chính xác bilinear.
-- [ ] **P0.2** `shared/sim/colliderGrid.ts`: `ColliderGrid` với `insert/query/querySegment`. Test: kết quả `query` ⊇ tập tuyến tính lọc theo AABB.
-- [ ] **P0.3** `shared/sim/world.ts`: interface `StepWorld` + `createStepWorld(terrain, colliders)`. Đây là seam duy nhất giữa terrain và sim.
-- [ ] **P0.4** Thread `StepWorld` qua `stepPlayer`, `stepVehicle`, `stepHelicopter`, `stepGrenade`; cập nhật **11 call site** ở §3.3. Cập nhật 3 file test cũ để dựng world phẳng (`ground = () => 0`, `grid` rỗng).
-- [ ] **P0.5** `shared/config.ts`: `WORLD` → 40×40; `TERRAIN_M`; `VEHICLE_SLOPE = { limitDeg: 30, gravity: 9.81 }`; `INTEREST_RADIUS = 200`; `MAX_VEHICLES = 400`.
-- [ ] **P0.6** `shared/protocol.ts`: `PROTOCOL_VERSION = 2`; thêm `terrainVersion`, `terrainRes` vào `cfg`; `spawn.y`, `PoiPoint.y`, `SpawnPoint.y`.
-- [ ] **P0.7** Xoá 4 tường bao trong `generateCity`; thay bằng kiểm tra `isLand()`.
+- [x] **P0.1** `shared/terrain.ts`: `TerrainData`, `generateTerrain()`, `heightAt()`, `isLand()`, `slopeAt()`. FBM dùng perm-table (không cấp phát trong vòng lặp). Test determinism + độ chính xác bilinear.
+- [x] **P0.2** `shared/sim/colliderGrid.ts`: `ColliderGrid` với `insert/query/querySegment`. Test: kết quả `query` ⊇ tập tuyến tính lọc theo AABB.
+- [x] **P0.3** `shared/sim/world.ts`: interface `StepWorld` + `createStepWorld(terrain, colliders)`. Đây là seam duy nhất giữa terrain và sim.
+- [x] **P0.4** Thread `StepWorld` qua `stepPlayer`, `stepVehicle`, `stepHelicopter`, `stepGrenade`; cập nhật **11 call site** ở §3.3. Cập nhật 3 file test cũ để dựng world phẳng (`ground = () => 0`, `grid` rỗng).
+- [x] **P0.5** `shared/config.ts`: `WORLD` → 40×40; `TERRAIN_M`; `VEHICLE_SLOPE = { limitDeg: 30, gravity: 9.81 }`; `INTEREST_RADIUS = 200`; `MAX_VEHICLES = 400`.
+- [x] **P0.6** `shared/protocol.ts`: `PROTOCOL_VERSION = 2`; thêm `terrainVersion`, `terrainRes` vào `cfg`; `spawn.y`, `PoiPoint.y`, `SpawnPoint.y`.
+- [x] **P0.7** Xoá 4 tường bao trong `generateCity`; thay bằng kiểm tra `isLand()`.
 
 **Nghiệm thu P0**: `pnpm typecheck`, `pnpm test` xanh; `generateCity(1337).colliders.length` giảm (không còn 4 tường); grid trả về đúng.
 
 ### P1 — Địa hình tiểu hành tinh
 
-- [ ] **P1.1** `landMask` với wobble 3/5/7 hài + FBM + 2 vịnh. Kiểm tra: chu vi gợn sóng, không tròn, `land fraction ∈ [45%, 55%]`.
-- [ ] **P1.2** `heightField`: plateau 0 trong `r ≤ 780`, smoothstep 780→1080, núi theo 3 cung góc, miệng hố (bowl + vành), hẻm núi (carve + vách), FBM chi tiết 3 m.
-- [ ] **P1.3** Coast cliff: sinh `coast[]` từ biên `landMask`, dựng mesh vách đá dọc polyline, drop 90 m xuống `voidFloor`.
-- [ ] **P1.4** Kill plane: ai có `y < voidFloor + 5` → chết "lạc vào vũ trụ", respawn sau `PLAYER.respawnDelay`. Cảnh báo HUD 3 s trước khi rơi.
-- [ ] **P1.5** Helipad/heli clamp: `stepHelicopter` clamp vào `land()` + margin thay vì `WORLD_HALF_SIZE`. Heli **được** bay ra ngoài rìa nhưng bị gió đẩy lại (damp `vx/vz` về hướng tâm khi `!isLand`).
-- [ ] **P1.6** Test `tests/terrain.test.ts`: deterministic theo seed; `heightAt` = 0 trong downtown; `heightAt` khớp giá trị tại 4 góc cell; `isLand` loại đúng vùng void; `slopeAt` < 6° cho ≥ 60% vùng trung tâm.
+- [x] **P1.1** `landMask` với wobble 3/5/7 hài + FBM + 2 vịnh. Kiểm tra: chu vi gợn sóng, không tròn, `land fraction ∈ [45%, 55%]`.
+- [x] **P1.2** `heightField`: plateau 0 trong `r ≤ 780`, smoothstep 780→1080, núi theo 3 cung góc, miệng hố (bowl + vành), hẻm núi (carve + vách), FBM chi tiết 3 m.
+- [x] **P1.3** Coast cliff: sinh `coast[]` từ biên `landMask`, dựng mesh vách đá dọc polyline, drop 90 m xuống `voidFloor`.
+- [x] **P1.4** Kill plane: ai có `y < voidFloor + 5` → chết "lạc vào vũ trụ", respawn sau `PLAYER.respawnDelay`. Cảnh báo HUD 3 s trước khi rơi.
+- [x] **P1.5** Helipad/heli clamp: `stepHelicopter` clamp vào `land()` + margin thay vì `WORLD_HALF_SIZE`. Heli **được** bay ra ngoài rìa nhưng bị gió đẩy lại (damp `vx/vz` về hướng tâm khi `!isLand`).
+- [x] **P1.6** Test `tests/terrain.test.ts`: deterministic theo seed; `heightAt` = 0 trong downtown; `heightAt` khớp giá trị tại 4 góc cell; `isLand` loại đúng vùng void; `slopeAt` < 6° cho ≥ 60% vùng trung tâm.
 
 **Nghiệm thu P1**: ảnh ASCII của terrain (như §2) được assert trong test ở dạng thống kê (land %, height range), không phải so chuỗi.
 
@@ -488,22 +488,22 @@ Với 2880 m, đi bộ từ cảng về downtown mất **5,5 phút**. Bắt bu�
 
 > Đây là refactor lớn nhất. Không được làm gộp với P1 để còn rollback được.
 
-- [ ] **P2.1** `CarState` + `y/vy/pitch/roll/airborne`; `createCarState(x, z, yaw, y = 0)`.
-- [ ] **P2.2** `stepVehicle` 7 bước ở §3.5. Giữ nguyên toàn bộ logic `tuning`/`nitro`/`handbrake`.
-- [ ] **P2.3** `ground()` trả về **sàn có thể đứng**: `max(terrainHeight, deck của cầu/hầm tại (x,z))`. Cần phân biệt "mặt đất" và "sàn công trình" để xe chọn đúng. Dùng `ColliderGrid.query` + lọc `box.minY ≤ feetY + climb` và `box.maxY ≥ feetY - 0.5`.
-- [ ] **P2.4** Bậc dốc: sinh ramp bằng N bậc AABB (`VEHICLE_RAMP.stepHeight = 0.28`), đảm bảo dốc ≤ 30° và mỗi bậc ≤ 0.28 m để `stepVehicle` xử lý như ground liên tục.
-- [ ] **P2.5** `VehicleRow`: sửa `server/room.ts:2495/2499/2500` gửi `car.y`, `car.pitch`, `car.roll`.
-- [ ] **P2.6** `src/net/prediction.ts:123` dùng `this.car.y`; `src/game/game.ts:847` dùng `visual.y` cho xe mình lái; `src/render/car.ts` áp `pitch/roll` cho bánh tiếp xúc dốc.
-- [ ] **P2.7** Reconciliation: sai số `y` phải được tính vào ngưỡng snap. Hiện chỉ tính `errorX² + errorY² + errorZ² > 16` — `errorY` sẽ nhảy khi xe lên/xuống dốc, cần ngưỡng riêng cho trục Y (`> 4`).
-- [ ] **P2.8** Gen 3 cầu vượt hẻm núi, 2 cầu trong thành phố, 3 hầm xuyên núi. Mỗi cái có `deck`, `ramp`, `trụ`.
-- [ ] **P2.9** Test `tests/vehicleTerrain.test.ts`: xe leo dốc 20° được, dốc 35° bị chặn; xe lên cầu vượt rồi xuống; xe chạy dưới cầu không bị chặn; xe băng qua đỉnh dốc thì bay lên (`airborne = true`) rồi tiếp đất.
+- [x] **P2.1** `CarState` + `y/vy/pitch/roll/airborne`; `createCarState(x, z, yaw, y = 0)`.
+- [x] **P2.2** `stepVehicle` 7 bước ở §3.5. Giữ nguyên toàn bộ logic `tuning`/`nitro`/`handbrake`.
+- [x] **P2.3** `ground()` trả về **sàn có thể đứng**: `max(terrainHeight, deck của cầu/hầm tại (x,z))`. Cần phân biệt "mặt đất" và "sàn công trình" để xe chọn đúng. Dùng `ColliderGrid.query` + lọc `box.minY ≤ feetY + climb` và `box.maxY ≥ feetY - 0.5`.
+- [x] **P2.4** Bậc dốc: sinh ramp bằng N bậc AABB (`VEHICLE_RAMP.stepHeight = 0.28`), đảm bảo dốc ≤ 30° và mỗi bậc ≤ 0.28 m để `stepVehicle` xử lý như ground liên tục.
+- [x] **P2.5** `VehicleRow`: sửa `server/room.ts:2495/2499/2500` gửi `car.y`, `car.pitch`, `car.roll`.
+- [x] **P2.6** `src/net/prediction.ts:123` dùng `this.car.y`; `src/game/game.ts:847` dùng `visual.y` cho xe mình lái; `src/render/car.ts` áp `pitch/roll` cho bánh tiếp xúc dốc.
+- [x] **P2.7** Reconciliation: sai số `y` phải được tính vào ngưỡng snap. Hiện chỉ tính `errorX² + errorY² + errorZ² > 16` — `errorY` sẽ nhảy khi xe lên/xuống dốc, cần ngưỡng riêng cho trục Y (`> 4`).
+- [x] **P2.8** Gen 3 cầu vượt hẻm núi, 2 cầu trong thành phố, 3 hầm xuyên núi. Mỗi cái có `deck`, `ramp`, `trụ`.
+- [x] **P2.9** Test `tests/vehicleTerrain.test.ts`: xe leo dốc 20° được, dốc 35° bị chặn; xe lên cầu vượt rồi xuống; xe chạy dưới cầu không bị chặn; xe băng qua đỉnh dốc thì bay lên (`airborne = true`) rồi tiếp đất.
 
 **Nghiệm thu P2**: chạy `pnpm dev`, lái xe lên cầu vượt hẻm núi và xuống, FPS không đổi, không giật khi reconciliation.
 
 ### P3 — Collision dọc cho player (hầm, mái, cầu thang)
 
-- [ ] **P3.1** `resolveCircleV(pos, radius, boxes, iterations, feetY, headY)` trong `shared/math.ts`.
-- [ ] **P3.2** `stepPlayer`: dùng `resolveCircleV`, và **step-down snap** (đo được: 0/900 tick bay so với 676/900):
+- [x] **P3.1** `resolveCircleV(pos, radius, boxes, iterations, feetY, headY)` trong `shared/math.ts`.
+- [x] **P3.2** `stepPlayer`: dùng `resolveCircleV`, và **step-down snap** (đo được: 0/900 tick bay so với 676/900):
 
 ```ts
 // sau khi đã di chuyển XZ
@@ -515,58 +515,58 @@ if (state.onGround && state.y - gNew <= STEP_UP) {
   // gravity + landing như hiện tại
 }
 ```
-- [ ] **P3.3** `supportHeight()` phải tính cả terrain: `max(terrainHeightAt, supportHeight(colliders))`. Nếu không, player đứng trên đồi sẽ rơi xuyên xuống `y = 0`.
-- [ ] **P3.4** Giữ nguyên `fallDamageFor` — rơi từ núi 177 m sẽ chết, đúng ý đồ.
-- [ ] **P3.5** Cầu thang bộ: helper `addStaircase(x, z, yaw, fromY, toY)` sinh bậc 0.30 m. Dùng cho 6 toà downtown + bãi đỗ xe 3 tầng.
-- [ ] **P3.6** Test `tests/verticalCollision.test.ts`: đi trong hầm (không bị đẩy), đứng trên mái, leo cầu thang lên nóc, rơi từ mái → mất máu, xuống dốc không nảy.
+- [x] **P3.3** `supportHeight()` phải tính cả terrain: `max(terrainHeightAt, supportHeight(colliders))`. Nếu không, player đứng trên đồi sẽ rơi xuyên xuống `y = 0`.
+- [x] **P3.4** Giữ nguyên `fallDamageFor` — rơi từ núi 177 m sẽ chết, đúng ý đồ.
+- [x] **P3.5** Cầu thang bộ: helper `addStaircase(x, z, yaw, fromY, toY)` sinh bậc 0.30 m. Dùng cho 6 toà downtown + bãi đỗ xe 3 tầng.
+- [x] **P3.6** Test `tests/verticalCollision.test.ts`: đi trong hầm (không bị đẩy), đứng trên mái, leo cầu thang lên nóc, rơi từ mái → mất máu, xuống dốc không nảy.
 
 **Nghiệm thu P3**: parachute đáp lên mái nhà downtown; đi bộ xuyên hầm bộ hành dưới đại lộ.
 
 ### P4 — Quận, block kit và POI theo vùng
 
-- [ ] **P4.1** `districtAt(x, z, terrain): DistrictId` — hàm thuần, 8 vùng ở §4.
-- [ ] **P4.2** Bỏ block có tâm trên `!isLand()`; gán `district` + `heightProfile` cho `CityBlock`.
-- [ ] **P4.3** 8 archetype block (`tower`, `plaza`, `rowhouse`, `market`, `courtyard`, `housing`, `warehouse`, `container_yard`) thay `subdivide` thuần. `container_yard` dùng `InstancedMesh` cho container.
-- [ ] **P4.4** `generatePois` phân cụm theo hub, có `y` từ `heightAt`, tôn trọng `minSeparation 900 m` giữa các cụm.
-- [ ] **P4.5** Landmark 14 cái: quảng trường tâm, ngân hàng, casino, chợ đêm, bãi đỗ 3 tầng, container yard, cần cẩu cảng, mỏ, observatory, radar, bến tàu, đài phun nước, sân bay nhỏ, đấu trường miệng hố.
-- [ ] **P4.6** Safehouse 5 → 22, giá theo vùng (cảng rẻ, downtown đắt).
-- [ ] **P4.7** Cập nhật `tests/city.test.ts`: số POI theo loại, mọi POI trên đất liền, POI spacing, safehouse clear collider.
+- [x] **P4.1** `districtAt(x, z, terrain): DistrictId` — hàm thuần, 8 vùng ở §4.
+- [x] **P4.2** Bỏ block có tâm trên `!isLand()`; gán `district` + `heightProfile` cho `CityBlock`.
+- [x] **P4.3** 8 archetype block (`tower`, `plaza`, `rowhouse`, `market`, `courtyard`, `housing`, `warehouse`, `container_yard`) thay `subdivide` thuần. `container_yard` dùng `InstancedMesh` cho container.
+- [x] **P4.4** `generatePois` phân cụm theo hub, có `y` từ `heightAt`, tôn trọng `minSeparation 900 m` giữa các cụm.
+- [x] **P4.5** Landmark 14 cái: quảng trường tâm, ngân hàng, casino, chợ đêm, bãi đỗ 3 tầng, container yard, cần cẩu cảng, mỏ, observatory, radar, bến tàu, đài phun nước, sân bay nhỏ, đấu trường miệng hố.
+- [x] **P4.6** Safehouse 5 → 22, giá theo vùng (cảng rẻ, downtown đắt).
+- [x] **P4.7** Cập nhật `tests/city.test.ts`: số POI theo loại, mọi POI trên đất liền, POI spacing, safehouse clear collider.
 
 **Nghiệm thu P4**: `generateCity` sinh ~800 block xây được, 130–180 POI, 14 landmark, tất cả nằm trên `isLand()`.
 
 ### P5 — Render, sky, bản đồ
 
-- [ ] **P5.1** Terrain mesh chia **64 chunk 360 m**, mỗi chunk 7200 tam giác, LOD 2 mức (chi tiết / thô), `frustumCulled = true` + khoảng cách chunk.
-- [ ] **P5.2** Ground material: vertex-color theo cao độ/độ dốc (cỏ/vàng/đá/tuyết). **Bỏ** `createCityCanvas` khỏi ground.
-- [ ] **P5.3** Road tiles riêng: mỗi block asphalt một mesh, texture lặp 12 m. Decal vạch kẻ bằng `LineSegments` (không bake).
-- [ ] **P5.4** Sky: thay `SphereGeometry` shader bằng **bầu trời vũ trụ** — gradient đen, ngôi sao dày, 1 hành tinh lớn treo trên trời (decal trên dome), không khí mỏng ở đường chân trời. Đêm/ngày vẫn giữ `worldTime` nhưng "ngày" = mặt trời chiếu xiên.
-- [ ] **P5.5** `fogNear/fogFar` scale theo 2880: `fogFar` sáng 700–800, đêm 620–700, sương mù 380–460. Cập nhật `STOPS` trong `src/render/scene.ts`.
-- [ ] **P5.6** Minimap: `VIEW_RADIUS` 85 → **200**, bản đồ nền 2048² cho 2880 m. Thêm icon POI ngoài tầm nhìn ở mép vòng tròn (mũi tên chỉ hướng).
-- [ ] **P5.7** Bản đồ đầy đủ phím `M`: canvas 1200×1200, vẽ terrain + đường + POI + hub + vị trí bản thân, pan/zoom nhẹ. Đây là thứ bắt buộc khi map lớn.
-- [ ] **P5.8** Shadow camera: `left/right/top/bottom = ±95` hiện tại quá nhỏ cho 2880 m. Giữ nguyên theo **camera-relative** (shadow box đi theo người chơi) — kiểm tra `scene.followPlayer` đã làm được chưa, nếu chưa thì thêm.
+- [x] **P5.1** Terrain mesh chia **64 chunk 360 m**, mỗi chunk 7200 tam giác, LOD 2 mức (chi tiết / thô), `frustumCulled = true` + khoảng cách chunk.
+- [x] **P5.2** Ground material: vertex-color theo cao độ/độ dốc (cỏ/vàng/đá/tuyết). **Bỏ** `createCityCanvas` khỏi ground.
+- [x] **P5.3** Road tiles riêng: mỗi block asphalt một mesh, texture lặp 12 m. Decal vạch kẻ bằng `LineSegments` (không bake).
+- [x] **P5.4** Sky: thay `SphereGeometry` shader bằng **bầu trời vũ trụ** — gradient đen, ngôi sao dày, 1 hành tinh lớn treo trên trời (decal trên dome), không khí mỏng ở đường chân trời. Đêm/ngày vẫn giữ `worldTime` nhưng "ngày" = mặt trời chiếu xiên.
+- [x] **P5.5** `fogNear/fogFar` scale theo 2880: `fogFar` sáng 700–800, đêm 620–700, sương mù 380–460. Cập nhật `STOPS` trong `src/render/scene.ts`.
+- [x] **P5.6** Minimap: `VIEW_RADIUS` 85 → **200**, bản đồ nền 2048² cho 2880 m. Thêm icon POI ngoài tầm nhìn ở mép vòng tròn (mũi tên chỉ hướng).
+- [x] **P5.7** Bản đồ đầy đủ phím `M`: canvas 1200×1200, vẽ terrain + đường + POI + hub + vị trí bản thân, pan/zoom nhẹ. Đây là thứ bắt buộc khi map lớn.
+- [x] **P5.8** Shadow camera: `left/right/top/bottom = ±95` hiện tại quá nhỏ cho 2880 m. Giữ nguyên theo **camera-relative** (shadow box đi theo người chơi) — kiểm tra `scene.followPlayer` đã làm được chưa, nếu chưa thì thêm.
 
 **Nghiệm thu P5**: 60 FPS ở downtown, 45+ FPS ở cảng; không thấy mép map từ trung tâm; `M` mở bản đồ toàn tiểu hành tinh.
 
 ### P6 — Hệ thống gameplay scale
 
-- [ ] **P6.1** Traffic: `maxGlobal` 16 → 128, spawn theo **hub gần nhất** (không phải chỉ quanh player), despawn khi > 400 m khỏi mọi player. Lane offset phải theo `ground()`.
-- [ ] **P6.2** Civilians: `maxGlobal` 40 → 240, chọn block theo `districtAt`, despawn > 350 m.
-- [ ] **P6.3** Police: `POLICE.despawnDist` scale lên; xe cảnh sát dùng `stepVehicle` mới (đi được dốc); heli cảnh sát clamp theo `land()`.
-- [ ] **P6.4** Missions/heists: POI target phải chọn theo cụm, `vaultSpot`/`fence` dùng `isPositionFree` có tính terrain.
-- [ ] **P6.5** Freemode events: race checkpoint phải đi theo **road graph có `ground()`** (hiện chỉ dùng giao lộ trên lưới phẳng); turf zone chỉ chọn plaza/park/container yard; armored truck spawn trên đường có địa hình.
-- [ ] **P6.6** Bounty: target spawn ở hub xa người chơi nhất, ping minimap 15 s.
-- [ ] **P6.7** Fast travel: taxi ở mỗi hub (UI + trừ tiền + cooldown 60 s).
+- [x] **P6.1** Traffic: `maxGlobal` 16 → 128, spawn theo **hub gần nhất** (không phải chỉ quanh player), despawn khi > 400 m khỏi mọi player. Lane offset phải theo `ground()`.
+- [x] **P6.2** Civilians: `maxGlobal` 40 → 240, chọn block theo `districtAt`, despawn > 350 m.
+- [x] **P6.3** Police: `POLICE.despawnDist` scale lên; xe cảnh sát dùng `stepVehicle` mới (đi được dốc); heli cảnh sát clamp theo `land()`.
+- [x] **P6.4** Missions/heists: POI target phải chọn theo cụm, `vaultSpot`/`fence` dùng `isPositionFree` có tính terrain.
+- [x] **P6.5** Freemode events: race checkpoint phải đi theo **road graph có `ground()`** (hiện chỉ dùng giao lộ trên lưới phẳng); turf zone chỉ chọn plaza/park/container yard; armored truck spawn trên đường có địa hình.
+- [x] **P6.6** Bounty: target spawn ở hub xa người chơi nhất, ping minimap 15 s.
+- [x] **P6.7** Fast travel: taxi ở mỗi hub (UI + trừ tiền + cooldown 60 s).
 
 **Nghiệm thu P6**: 64 bot giả lập (hoặc 8 client thật) chạy 10 phút, không tụt tick dưới 18 Hz, không có NPC mắc kẹt trên dốc.
 
 ### P7 — Kiểm thử & đo
 
-- [ ] **P7.1** Unit: terrain, colliderGrid, verticalCollision, vehicleTerrain, city (số lượng POI/landmark).
-- [ ] **P7.2** Integration (`tests/server.test.ts`): vào game trên terrain dốc, di chuyển, không rơi xuyên; xe lên cầu; hầm đi được qua mạng.
-- [ ] **P7.3** Protocol round-trip với `PROTOCOL_VERSION = 2`, `spawn.y`, `PoiPoint.y`.
-- [ ] **P7.4** Benchmark script `scripts/bench-world.mjs`: in ra gen ms, collider count, `resolveCircle` µs, payload KB/snapshot. Ghi vào README.
-- [ ] **P7.5** `scripts/smoke.mjs`: thêm ảnh chụp downtown, cảng, miệng hố, hẻm núi.
-- [ ] **P7.6** Cập nhật `README.md` (map mới, controls `M`, content budget) và `TASKS.md`.
+- [x] **P7.1** Unit: terrain, colliderGrid, verticalCollision, vehicleTerrain, city (số lượng POI/landmark).
+- [x] **P7.2** Integration (`tests/server.test.ts`): vào game trên terrain dốc, di chuyển, không rơi xuyên; xe lên cầu; hầm đi được qua mạng.
+- [x] **P7.3** Protocol round-trip với `PROTOCOL_VERSION = 2`, `spawn.y`, `PoiPoint.y`.
+- [x] **P7.4** Benchmark script `scripts/bench-world.mjs`: in ra gen ms, collider count, `resolveCircle` µs, payload KB/snapshot. Ghi vào README.
+- [x] **P7.5** `scripts/smoke.mjs`: thêm ảnh chụp downtown, cảng, miệng hố, hẻm núi.
+- [x] **P7.6** Cập nhật `README.md` (map mới, controls `M`, content budget) và `TASKS.md`.
 
 ---
 

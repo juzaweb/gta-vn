@@ -11,10 +11,15 @@ export const INPUT_RATE = 30;
 export const INPUT_STEP = 1 / INPUT_RATE;
 export const INTEREST_RADIUS = 200;
 export const INTEREST_RADIUS_SQ = INTEREST_RADIUS * INTEREST_RADIUS;
-export const MAX_PLAYERS = 64;
-export const MAX_MESSAGE_BYTES = 4096;
+export const MAX_PLAYERS = 64;export const MAX_MESSAGE_BYTES = 4096;
 export const MAX_VEHICLES = 400;
-export const CHAT_MAX_LENGTH = 200;
+
+/**
+ * Nearest vehicles kept in one snapshot. The world holds up to 400 parked cars
+ * plus the ambient pool, but a client only needs the metal around it; the row
+ * cap is what keeps the payload within the §4.2 budget.
+ */
+export const MAX_VEHICLE_ROWS = 26;export const CHAT_MAX_LENGTH = 200;
 export const CHAT_MIN_INTERVAL_MS = 900;
 
 export interface WorldConfig {
@@ -489,8 +494,9 @@ export function tuningFlags(engineLevel: number, hasNitro: boolean, hasArmor: bo
 }
 
 export const POLICE = {
-  maxUnitsGlobal: 16,
-  maxVehiclesGlobal: 6,
+  /** Scaled for the 2880 m asteroid: several pursuits can share the map. */
+  maxUnitsGlobal: 32,
+  maxVehiclesGlobal: 12,
   sightRadius: 45,
   nearShotRadius: 28,
   evadeBaseSec: 15,
@@ -504,13 +510,26 @@ export const POLICE = {
   fireIntervalPistol: 0.72,
   fireIntervalSmg: 0.24,
   aiSpreadByStar: [0, 0.11, 0.085, 0.065, 0.048, 0.036],
-  despawnDist: 145,
+  /** A pursuit gives up once the chase leaves this radius around the target. */
+  despawnDist: 420,
+  /** Seconds beyond `despawnDist` before a pursuit is actually disbanded. */
+  lostPursuitSec: 6,
+  /** Nearest cops kept in one snapshot, to bound the payload. */
+  maxRows: 16,
   despawnDeadSec: 5,
   stuckSec: 1.5,
 } as const;
 
 export const CIVILIANS = {
-  maxGlobal: 40,
+  maxGlobal: 240,
+  /** Pedestrians vanish once this far from every player, metres. */
+  despawnDist: 350,
+  /**
+   * Nearest pedestrians kept in one snapshot. The global pool is large so the
+   * whole map feels alive, but a client only needs the crowd it can see; this
+   * bounds the payload independently of the pool size.
+   */
+  maxRows: 32,
   maxHealth: 50,
   walkSpeed: 2.2,
   fleeSpeed: 6.4,
@@ -525,11 +544,25 @@ export const CIVILIANS = {
 } as const;
 
 export const TRAFFIC = {
-  maxGlobal: 16,
+  maxGlobal: 128,
+  /** Ambient cars vanish once this far from every player, metres. */
+  despawnDist: 400,
   cruiseSpeed: 12,
   probeDist: 9,
   stuckSec: 4,
   activeRadius: INTEREST_RADIUS * 1.3,
+} as const;
+
+/**
+ * Paid fast travel between the four content hubs. The server owns the price,
+ * the cooldown and the destination spawn, so a client can only name a hub.
+ */
+export const TAXI = {
+  /** Flat fare per hop, dollars. */
+  fare: 120,
+  cooldownSec: 60,
+  /** Painted radius of the taxi stand, metres. */
+  poiRadius: 4,
 } as const;
 
 export const VEHICLE_DAMAGE = {
@@ -678,6 +711,8 @@ export const BOUNTY = {
   maxGlobal: 16,
   placerCooldownSec: 60,
   poiRadius: 4,
+  /** Reminder interval while a contract is live, seconds. */
+  pingSec: 15,
 } as const;
 
 /** Chat command that places a bounty, e.g. `/santlung Biker 800`. */

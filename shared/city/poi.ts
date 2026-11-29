@@ -251,6 +251,7 @@ export function generatePois(
     const order: Array<[PoiKind, number]> = [
       ['bank', counts.bank],
       ['fence', counts.fence],
+      ['taxi', 1],
       ['ammu', counts.ammu],
       ['customs', counts.customs],
       ['spray', counts.spray],
@@ -262,7 +263,15 @@ export function generatePois(
         const spot = pickSpot(pool, taken, POI_CLUSTER_SPACING);
         if (!spot) break;
         pushPoi(
-          { kind, name: `${POI_KIND_LABEL[kind]} ${labels} ${i + 1}`, radius: POI_RADII[kind] },
+          {
+            kind,
+            // A taxi stand is one per hub, so its hub name is enough.
+            name:
+              kind === 'taxi'
+                ? `${POI_KIND_LABEL.taxi} ${labels}`
+                : `${POI_KIND_LABEL[kind]} ${labels} ${i + 1}`,
+            radius: POI_RADII[kind],
+          },
           spot,
         );
       }

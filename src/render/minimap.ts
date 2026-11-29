@@ -152,7 +152,9 @@ export class MinimapRenderer {
                         ? '#ff4d3d'
                         : poi.kind === 'casino'
                           ? '#e879f9'
-                          : '#ff7b00';
+                          : poi.kind === 'taxi'
+                            ? '#ffd166'
+                            : '#ff7b00';
       const label =
         poi.kind === 'ammu'
           ? 'A'
@@ -172,7 +174,9 @@ export class MinimapRenderer {
                         ? '$'
                         : poi.kind === 'casino'
                           ? 'C'
-                          : 'D';
+                          : poi.kind === 'taxi'
+                            ? 'T'
+                            : 'D';
       const dx = poi.x - self.x;
       const dz = poi.z - self.z;
       const dist = Math.hypot(dx, dz);

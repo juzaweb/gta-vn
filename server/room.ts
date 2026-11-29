@@ -14,6 +14,7 @@ import {
   INTEREST_RADIUS_SQ,
   isHeliType,
   MAX_PLAYERS,
+  MAX_VEHICLE_ROWS,
   NEON_COLORS,
   NITRO,
   PARACHUTE,
@@ -27,6 +28,7 @@ import {
   RP_REWARDS,
   SAFEHOUSE_CONFIG,
   SHOP_PRICES,
+  TAXI,
   TICK_RATE,
   TIME_CYCLE,
   TUNING_ARMOR_HP_MULTIPLIER,
@@ -110,6 +112,8 @@ import { PoliceManager } from './police';
 import { ProgressionManager } from './progression';
 import type { RpReason } from './progression';
 import { TrafficManager } from './traffic';
+import { TaxiManager } from './taxi';
+import type { TaxiError } from './taxi';
 
 export interface PlayerConnection {
   send(data: string): void;
@@ -214,6 +218,7 @@ export class GameRoom {
   readonly freemodeEvents = new FreemodeEventManager();
   readonly heists = new HeistManager();
   readonly bounties = new BountyManager();
+  readonly taxi = new TaxiManager();
   readonly casino: CasinoManager;
   readonly progression: ProgressionManager;
   readonly grenades = new Map<number, GrenadeState>();
@@ -237,6 +242,7 @@ export class GameRoom {
   private readonly vehicleHash = new SpatialHash<ServerVehicle>(32);
   private readonly nearbyPlayers: ServerPlayer[] = [];
   private readonly nearbyVehicles: ServerVehicle[] = [];
+  private readonly vehicleRowCandidates: Array<{ vehicle: ServerVehicle; d: number }> = [];
   private readonly ramCooldowns = new Map<number, number>();
   private readonly now: () => number;
 
@@ -1692,7 +1698,7 @@ export class GameRoom {
         now,
         this,
       );
-      if (this.civilians.anyNear(best.car.x, best.car.z, 25) || this.police.anyCopSees(player, this.city)) {
+      if (this.civilians.anyNear(best.car.x, best.car.z, 25) || this.police.anyCopSees(player, this)) {
         this.addWanted(player, 1, false);
       }
     }
@@ -1859,6 +1865,12 @@ export class GameRoom {
 
     if (this.heists.handleInteract(player, now, this)) return;
     if (this.bounties.handleInteract(player, now, this)) return;
+    // A taxi stand opens the destination dialog on the client; the ride itself
+    // is validated in `handleTaxi`, which owns the fare and the cooldown.
+    if (this.nearestPoi(player.move.x, player.move.z, 'taxi', 0.5)) {
+      this.send(player, this.taxi.stateFor(player, now, this));
+      return;
+    }
 
     const poi = this.nearestPoi(player.move.x, player.move.z, undefined, 0.5);
     if (!poi) return;
@@ -1958,8 +1970,26 @@ export class GameRoom {
     }
   }
 
-  handleCasino(player: ServerPlayer, message: CasinoMessage): void {
-    const atCasino =
+  /**
+   * `[E] Taxi` or a `{ t:'taxi', hub }` message. The client only names a hub;
+   * the fare, the cooldown and the landing spot are all validated here.
+   */
+  handleTaxi(player: ServerPlayer, hub: number): void {
+    const now = this.now();
+    const result = this.taxi.ride(player, hub, now, this);
+    if (result.ok) return;
+    const messages: Record<TaxiError, string> = {
+      'not-at-stand': 'Bạn phải đứng tại bến taxi để bắt xe.',
+      dead: 'Bạn đang gục, không thể bắt taxi.',
+      'bad-hub': 'Điểm đến không hợp lệ.',
+      'same-hub': 'Bạn đã ở khu vực này rồi.',
+      cooldown: `Tài xế đang nghỉ — thử lại sau ${this.taxi.cooldownLeft(player.id, now)}s.`,
+      'not-enough-money': `Không đủ tiền (cần $${TAXI.fare}).`,
+    };
+    this.notify(player.id, `[Taxi] ${messages[result.error]}`, 'warn');
+  }
+
+  handleCasino(player: ServerPlayer, message: CasinoMessage): void {    const atCasino =
       this.nearestPoi(player.move.x, player.move.z, 'casino', CASINO.interactionRadius) !== null;
     this.casino.handle(
       player,
@@ -2161,7 +2191,7 @@ export class GameRoom {
         }
       }
       if (player.wanted > 0) {
-        if (this.police.anyCopSees(player, this.city)) {
+        if (this.police.anyCopSees(player, this)) {
           player.evading = false;
           player.evadeTimer = POLICE.evadeBaseSec + player.wanted * POLICE.evadePerStarSec;
         } else {
@@ -2190,6 +2220,7 @@ export class GameRoom {
     this.freemodeEvents.tick(dt, now, this);
     this.heists.tick(dt, now, this);
     this.bounties.tick(now, this);
+    this.taxi.tick(now, this);
     this.casino.tick(now);
     this.tickGrenades(dt);
     this.tickVehicles(dt, now);
@@ -2569,8 +2600,29 @@ export class GameRoom {
       }
       player.spawnSafehouse = null;
     }
+    // A hunted player respawns at the hub farthest from their killer's contract
+    // instead of dropping straight back into the ambush (§4.3).
+    if (this.bounties.hasBounty(player.id)) {
+      const far = this.farthestTaxiStand(player.move.x, player.move.z);
+      if (far) return { x: far.x, z: far.z, y: far.y, yaw: player.move.yaw };
+    }
     const spawn = this.nextSpawn();
     return { x: spawn.x, z: spawn.z, y: spawn.y, yaw: player.move.yaw };
+  }
+
+  /** The taxi stand of the hub farthest from `(x, z)`, used as a safe respawn. */
+  private farthestTaxiStand(x: number, z: number): PoiPoint | null {
+    let best: PoiPoint | null = null;
+    let bestDist = -1;
+    for (const poi of this.city.pois) {
+      if (poi.kind !== 'taxi') continue;
+      const d = dist2XZ(x, z, poi.x, poi.z);
+      if (d > bestDist) {
+        bestDist = d;
+        best = poi;
+      }
+    }
+    return best;
   }
 
   welcomeFor(player: ServerPlayer): WelcomeMessage {
@@ -2659,8 +2711,24 @@ export class GameRoom {
 
     const vrows: VehicleRow[] = [];
     const vehicles = this.vehicleHash.query(px, pz, INTEREST_RADIUS, this.nearbyVehicles);
+    const vehicleCandidates = this.vehicleRowCandidates;
+    vehicleCandidates.length = 0;
     for (const vehicle of vehicles) {
-      if (dist2XZ(px, pz, vehicle.car.x, vehicle.car.z) > INTEREST_RADIUS_SQ) continue;
+      const d = dist2XZ(px, pz, vehicle.car.x, vehicle.car.z);
+      if (d > INTEREST_RADIUS_SQ) continue;
+      vehicleCandidates.push({ vehicle, d });
+    }
+    if (vehicleCandidates.length > MAX_VEHICLE_ROWS) {
+      vehicleCandidates.sort((a, b) => a.d - b.d);
+      vehicleCandidates.length = MAX_VEHICLE_ROWS;
+    }
+    // The car the player is sitting in must always be present, even when a wall
+    // of parked metal is nearer than it is.
+    if (player.vehicleId !== null && !vehicleCandidates.some((c) => c.vehicle.id === player.vehicleId)) {
+      const own = this.vehicles.get(player.vehicleId);
+      if (own) vehicleCandidates.push({ vehicle: own, d: 0 });
+    }
+    for (const { vehicle } of vehicleCandidates) {
       const hpPct = vehicle.wrecked ? 0 : Math.max(1, Math.round((vehicle.hp / vehicle.maxHp) * 100));
       vrows.push([
         vehicle.id,
@@ -2724,6 +2792,7 @@ export class GameRoom {
       parachuting: player.move.parachuting,
       rp: this.progression.rpOf(player.id),
       level: this.progression.levelOf(player.id),
+      taxiCooldown: this.taxi.cooldownLeft(player.id, now),
     };
     if (mission) self.mission = mission;
     const heist = this.heists.snapshotFor(player.id, this);
@@ -2812,6 +2881,24 @@ export class GameRoom {
     if (vehicle) this.clearSeat(player, vehicle);
     player.vehicleId = null;
     player.seat = -1;
+  }
+
+  /** Bridge for the taxi: the passenger always leaves the car behind. */
+  forceExitVehicle(player: ServerPlayer): void {
+    if (player.vehicleId === null) return;
+    this.releaseVehicle(player);
+    player.sprayStopTime = 0;
+    player.boosting = false;
+    player.handbrake = false;
+  }
+
+  /** Reposition a player onto a known-safe landing spot (taxi, mission respawn). */
+  teleportPlayer(player: ServerPlayer, x: number, z: number, y: number): void {
+    this.forceExitVehicle(player);
+    player.move = createPlayerState(x, z, player.move.yaw, y);
+    player.budget = 1;
+    player.budgetAt = this.now();
+    this.events.push({ k: 'respawn', id: player.id, x, y, z });
   }
 
   private nextSpawn(): SpawnPoint {

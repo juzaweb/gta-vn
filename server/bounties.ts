@@ -40,6 +40,8 @@ interface Bounty {
   placerName: string;
   amount: number;
   expiresAt: number;
+  /** Next time a minimap ping should fire for the hunter. */
+  nextPingAt: number;
 }
 
 function r2(value: number): number {
@@ -108,6 +110,7 @@ export class BountyManager {
       placerName: player.name,
       amount,
       expiresAt: now + BOUNTY.durationSec,
+      nextPingAt: now + BOUNTY.pingSec,
     });
     this.cooldowns.set(player.token, now + BOUNTY.placerCooldownSec);
 
@@ -160,7 +163,21 @@ export class BountyManager {
 
   tick(now: number, room: BountyRoomBridge): void {
     for (const [targetId, bounty] of [...this.byTarget]) {
-      if (now < bounty.expiresAt) continue;
+      if (now < bounty.expiresAt) {
+        // A quiet ping every 15 s reminds the placer their contract is live, and
+        // tells the target they are still hunted, without spamming the chat.
+        if (now >= bounty.nextPingAt) {
+          bounty.nextPingAt = now + BOUNTY.pingSec;
+          if (room.players.has(bounty.targetId)) {
+            room.notify(
+              bounty.targetId,
+              `[Săn lùng] Bạn vẫn bị treo $${bounty.amount} — còn ${Math.ceil(bounty.expiresAt - now)}s.`,
+              'warn',
+            );
+          }
+        }
+        continue;
+      }
       this.byTarget.delete(targetId);
       this.refund(
         bounty,

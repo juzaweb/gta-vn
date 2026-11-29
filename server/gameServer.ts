@@ -246,6 +246,9 @@ export async function createGameServer(options: GameServerOptions = {}): Promise
         case 'casino':
           room.handleCasino(player, message);
           break;
+        case 'taxi':
+          room.handleTaxi(player, message.hub);
+          break;
         case 'objectives':
           room.handleObjectives(player, message.action);
           break;

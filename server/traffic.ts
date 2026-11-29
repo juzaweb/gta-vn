@@ -1,8 +1,9 @@
-import { TRAFFIC, VEHICLES } from '../shared/config';
+import { TRAFFIC, VEHICLES, VEHICLE_SLOPE } from '../shared/config';
 import type { VehicleType } from '../shared/config';
-import { isPositionFree } from '../shared/city';
+import { CLUSTER_HUBS, isPositionFree } from '../shared/city';
 import type { CityLayout } from '../shared/city';
 import { clamp, dist2XZ, forwardX, forwardZ, rightX, rightZ, wrapAngle } from '../shared/math';
+import { SpatialHash } from '../shared/sim/spatial';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { CivilianRoomBridge, ServerCivilian } from './civilians';
 import type { ServerPlayer, ServerVehicle } from './room';
@@ -36,10 +37,18 @@ export interface TrafficRoomBridge extends CivilianRoomBridge {
 
 const DIR_YAWS = [0, -Math.PI / 2, Math.PI, Math.PI / 2] as const;
 const TRAFFIC_TYPES: VehicleType[] = ['sedan', 'sedan', 'sport', 'truck'];
+/** Cells of the per-tick lookup used to probe the car in front. */
+const PROBE_CELL = 16;
 
 export class TrafficManager {
   readonly units = new Map<number, TrafficUnit>();
   private spawnAccum = 0;
+  /**
+   * Traffic vehicles bucketed every tick. `isPathBlocked` queries this instead
+   * of scanning `room.vehicles`, so 128 ambient cars stay O(n) per tick.
+   */
+  private readonly unitHash = new SpatialHash<ServerVehicle>(PROBE_CELL);
+  private readonly probeCandidates: ServerVehicle[] = [];
 
   tick(dt: number, now: number, room: TrafficRoomBridge): void {
     for (const [vehicleId] of this.units) {
@@ -57,21 +66,24 @@ export class TrafficManager {
       return;
     }
 
-    const activeSq = TRAFFIC.activeRadius * TRAFFIC.activeRadius;
+    const despawnSq = TRAFFIC.despawnDist * TRAFFIC.despawnDist;
     for (const [vehicleId] of this.units) {
       const v = room.vehicles.get(vehicleId);
       if (!v) continue;
-      if (!this.isNearAnyPlayer(v.car.x, v.car.z, room.players, activeSq)) {
+      if (!this.isNearAnyPlayer(v.car.x, v.car.z, room.players, despawnSq)) {
         room.vehicles.delete(vehicleId);
         this.units.delete(vehicleId);
       }
     }
 
+    // Rebuilt once per tick after the spawn pass, so every probe sees the same
+    // convoy, freshly spawned cars included, without rescanning all vehicles.
     this.spawnAccum += dt;
     if (this.spawnAccum >= 0.8) {
       this.spawnAccum = 0;
       this.ensurePool(room);
     }
+    this.rebuildUnitHash(room);
 
     const laneOffset = room.city.roadWidth * 0.25;
     const half = room.city.size / 2;
@@ -150,6 +162,15 @@ export class TrafficManager {
     room.civilians.spawnFleeing(exitX, exitZ, playerX, playerZ, now, room);
   }
 
+  private rebuildUnitHash(room: TrafficRoomBridge): void {
+    this.unitHash.clear();
+    for (const unit of this.units.values()) {
+      const v = room.vehicles.get(unit.vehicleId);
+      if (!v || v.wrecked) continue;
+      this.unitHash.insert(v, v.car.x, v.car.z);
+    }
+  }
+
   private maybeTurnAtIntersection(unit: TrafficUnit, v: ServerVehicle, city: CityLayout): void {
     const half = city.size / 2;
     const pitch = city.pitch;
@@ -180,7 +201,13 @@ export class TrafficManager {
     const fz = forwardZ(self.car.yaw);
     const probeDist = TRAFFIC.probeDist;
 
-    for (const other of room.vehicles.values()) {
+    const candidates = this.unitHash.query(
+      self.car.x + fx * probeDist * 0.5,
+      self.car.z + fz * probeDist * 0.5,
+      probeDist,
+      this.probeCandidates,
+    );
+    for (const other of candidates) {
       if (other.id === self.id) continue;
       const dx = other.car.x - self.car.x;
       const dz = other.car.z - self.car.z;
@@ -220,7 +247,7 @@ export class TrafficManager {
     if (playerList.length === 0) return;
 
     let attempts = 0;
-    while (this.units.size < TRAFFIC.maxGlobal && attempts < 10) {
+    while (this.units.size < TRAFFIC.maxGlobal && attempts < 12) {
       attempts += 1;
       const anchor = playerList[Math.floor(Math.random() * playerList.length)];
       const spawn = this.findLaneSpawn(anchor, room);
@@ -256,6 +283,12 @@ export class TrafficManager {
     }
   }
 
+  /**
+   * A lane spawn between the player's nearest content hub and the player, so
+   * ambient cars arrive from where the city is busy rather than only around the
+   * camera. Slopes steeper than a wheel can climb are rejected: a car spawned
+   * there would stall forever.
+   */
   private findLaneSpawn(
     anchor: ServerPlayer,
     room: TrafficRoomBridge,
@@ -264,13 +297,19 @@ export class TrafficManager {
     const half = city.size / 2;
     const pitch = city.pitch;
     const laneOffset = city.roadWidth * 0.25;
+    const hub = this.nearestHub(anchor.move.x, anchor.move.z);
+    // Bias the anchor toward the hub, mixing in the player so cars stay close
+    // enough to keep driving instead of despawning at the 400 m line.
+    const mix = 0.25 + Math.random() * 0.5;
+    const centerX = anchor.move.x + (hub.x - anchor.move.x) * mix;
+    const centerZ = anchor.move.z + (hub.z - anchor.move.z) * mix;
 
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 10; i++) {
       const dir = Math.floor(Math.random() * 4) as 0 | 1 | 2 | 3;
-      const dist = 48 + Math.random() * 65;
+      const dist = 40 + Math.random() * 200;
       const angle = Math.random() * Math.PI * 2;
-      const rawX = anchor.move.x + Math.sin(angle) * dist;
-      const rawZ = anchor.move.z + Math.cos(angle) * dist;
+      const rawX = centerX + Math.sin(angle) * dist;
+      const rawZ = centerZ + Math.cos(angle) * dist;
 
       let x: number;
       let z: number;
@@ -288,7 +327,13 @@ export class TrafficManager {
         x = clamp(rawX, -half + pitch * 0.6, half - pitch * 0.6);
       }
 
+      if (!room.world.land(x, z)) continue;
       if (!isPositionFree(city, x, z, 2.2)) continue;
+      if (!this.drivableSlope(room, x, z)) continue;
+      if (!this.isNearAnyPlayer(x, z, room.players, TRAFFIC.despawnDist * TRAFFIC.despawnDist)) {
+        continue;
+      }
+
       let crowded = false;
       for (const other of room.vehicles.values()) {
         if (dist2XZ(x, z, other.car.x, other.car.z) < 100) {
@@ -299,5 +344,24 @@ export class TrafficManager {
       if (!crowded) return { x, z, dir, roadCoord };
     }
     return null;
+  }
+
+  /** Rejects crests and cliffs a wheel would slide down from forever. */
+  private drivableSlope(room: TrafficRoomBridge, x: number, z: number): boolean {
+    if (!room.world.slope) return true;
+    return room.world.slope(x, z).deg <= VEHICLE_SLOPE.limitDeg;
+  }
+
+  private nearestHub(x: number, z: number): { x: number; z: number } {
+    let best = CLUSTER_HUBS[0];
+    let bestDist = Infinity;
+    for (const hub of CLUSTER_HUBS) {
+      const d = dist2XZ(x, z, hub.x, hub.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = hub;
+      }
+    }
+    return best;
   }
 }

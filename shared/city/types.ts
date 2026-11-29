@@ -1,4 +1,4 @@
-import { BOUNTY, CASINO, HEISTS } from '../config';
+import { BOUNTY, CASINO, HEISTS, TAXI } from '../config';
 import type { VehicleType } from '../config';
 import type { Aabb } from '../math';
 
@@ -122,7 +122,8 @@ export type PoiKind =
   | 'fence'
   | 'bounty'
   | 'casino'
-  | 'helipad';
+  | 'helipad'
+  | 'taxi';
 
 export interface PoiPos {
   x: number;
@@ -299,6 +300,7 @@ export const POI_RADII: Record<PoiKind, number> = {
   bounty: BOUNTY.poiRadius,
   casino: CASINO.poiRadius,
   helipad: HELIPAD_RADIUS,
+  taxi: TAXI.poiRadius,
 };
 
 /** Display stem for a generated POI name, e.g. `Ammu-Nation Cảng 2`. */
@@ -314,4 +316,5 @@ export const POI_KIND_LABEL: Record<PoiKind, string> = {
   bounty: 'Bảng Tin Săn Lùng',
   casino: 'Casino Lucky Seven',
   helipad: 'Bãi Đáp',
+  taxi: 'Bến Taxi',
 };

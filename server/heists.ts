@@ -1,12 +1,14 @@
-import { isPositionFree } from '../shared/city';
+import { CLUSTER_HUBS, isPositionFree } from '../shared/city';
 import type { CityLayout, PoiPoint } from '../shared/city';
 import { HEISTS, RP_REWARDS } from '../shared/config';
 import { dist2XZ } from '../shared/math';
 import type { HeistSnapshot, HeistStage } from '../shared/protocol';
+import type { StepWorld } from '../shared/sim/world';
 import type { ServerPlayer } from './room';
 
 export interface HeistRoomBridge {
   city: CityLayout;
+  world: StepWorld;
   players: Map<number, ServerPlayer>;
   notify(playerId: number, text: string, tone?: 'ok' | 'warn' | 'bad'): void;
   broadcastEventMsg(text: string, tone?: 'ok' | 'warn' | 'bad'): void;
@@ -73,14 +75,32 @@ function randInt(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-function vaultSpot(city: CityLayout, bank: PoiPoint): { x: number; z: number } {
+function vaultSpot(
+  city: CityLayout,
+  world: StepWorld,
+  bank: PoiPoint,
+): { x: number; z: number } {
   const fx = -Math.sin(bank.yaw);
   const fz = -Math.cos(bank.yaw);
   const offset = bank.radius * 0.35;
   const x = bank.x + fx * offset;
   const z = bank.z + fz * offset;
-  if (isPositionFree(city, x, z, 1.2)) return { x, z };
+  if (isPositionFree(city, x, z, 1.2) && world.land(x, z)) return { x, z };
   return { x: bank.x, z: bank.z };
+}
+
+/** Hub index of a point, or -1 when it sits between content clusters. */
+function hubIndexOf(x: number, z: number, radius = 220): number {
+  let best = -1;
+  let bestDist = radius * radius;
+  for (let i = 0; i < CLUSTER_HUBS.length; i++) {
+    const d = dist2XZ(x, z, CLUSTER_HUBS[i].x, CLUSTER_HUBS[i].z);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  }
+  return best;
 }
 
 export class HeistManager {
@@ -257,7 +277,7 @@ export class HeistManager {
       return false;
     }
 
-    const vault = vaultSpot(room.city, bank);
+    const vault = vaultSpot(room.city, room.world, bank);
     const heist: ActiveHeist = {
       bank,
       fence,
@@ -658,6 +678,9 @@ export class HeistManager {
       }
     }
     if (nearest) snapshot.drop = { x: r1(nearest.x), z: r1(nearest.z) };
+    if (room) {
+      snapshot.y = r1(room.world.ground(targetX, targetZ));
+    }
     return snapshot;
   }
 
@@ -676,16 +699,24 @@ export class HeistManager {
   }
 
   private nearestFence(city: CityLayout, bank: PoiPoint): PoiPoint | null {
+    const bankHub = hubIndexOf(bank.x, bank.z);
     let best: PoiPoint | null = null;
     let bestDist = Infinity;
+    let bestSameHub: PoiPoint | null = null;
+    let bestSameHubDist = Infinity;
     for (const poi of city.pois) {
       if (poi.kind !== 'fence') continue;
       const d2 = dist2XZ(bank.x, bank.z, poi.x, poi.z);
+      // A fence in the bank's own cluster keeps the escape drive contained.
+      if (bankHub !== -1 && hubIndexOf(poi.x, poi.z) === bankHub && d2 < bestSameHubDist) {
+        bestSameHubDist = d2;
+        bestSameHub = poi;
+      }
       if (d2 < bestDist) {
         bestDist = d2;
         best = poi;
       }
     }
-    return best;
+    return bestSameHub ?? best;
   }
 }
