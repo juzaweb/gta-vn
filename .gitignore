@@ -5,7 +5,6 @@ data/
 .env
 .env.local
 .DS_Store
-/*.png
 
 # agent worktrees
 .agents/worktrees/
