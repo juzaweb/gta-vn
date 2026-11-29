@@ -1,6 +1,6 @@
 import type { CityLayout } from '../shared/city';
 import { FREEMODE_EVENTS, RP_REWARDS, VEHICLES } from '../shared/config';
-import { clamp, dist2XZ, wrapAngle } from '../shared/math';
+import { clamp, dist2XZ, pointInsideAabb, wrapAngle } from '../shared/math';
 import type { FreemodeEventKind, FreemodeEventState } from '../shared/protocol';
 import { createCarState, createVehicleTuning, stepVehicle } from '../shared/sim/vehicle';
 import type { StepWorld } from '../shared/sim/world';
@@ -47,6 +47,11 @@ export function generateRaceCheckpoints(
   const maxGx = Math.max(minIdx, city.blocksX - 1);
   const maxGz = Math.max(minIdx, city.blocksZ - 1);
 
+  // Structures (bridge decks, tunnel roofs) also live in `city.colliders`, so a
+  // grid intersection is only usable when it is clear of every box.
+  const blocked = (x: number, z: number): boolean =>
+    city.colliders.some((box) => pointInsideAabb(x, z, box, 2));
+
   const points: Array<{ gx: number; gz: number }> = [];
   let gx = minIdx + Math.floor(rng() * (maxGx - minIdx + 1));
   let gz = minIdx + Math.floor(rng() * (maxGz - minIdx + 1));
@@ -85,7 +90,15 @@ export function generateRaceCheckpoints(
     }
 
     if (candidates.length === 0) break;
-    const pick = candidates[Math.floor(rng() * candidates.length)];
+    const usable = candidates.filter(
+      (candidate) =>
+        !blocked(
+          intersectionCoord(candidate.gx, half, pitch),
+          intersectionCoord(candidate.gz, half, pitch),
+        ),
+    );
+    const pool = usable.length > 0 ? usable : candidates;
+    const pick = pool[Math.floor(rng() * pool.length)];
     gx = pick.gx;
     gz = pick.gz;
     visited.add(`${gx},${gz}`);

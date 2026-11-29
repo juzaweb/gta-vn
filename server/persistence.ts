@@ -189,6 +189,10 @@ export class ProfileStore {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (token, day)
       );
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
     this.migrateColumns();
   }
@@ -456,6 +460,28 @@ export class ProfileStore {
       savedVehicleType: row.saved_vehicle_type,
       savedVehicleColor: row.saved_vehicle_color,
     }));
+  }
+
+  /** Small key/value store for world-level bookkeeping such as the map version. */
+  getMeta(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined;
+    return row ? row.value : null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, value);
+  }
+
+  /** Wipes safehouse ownership; used when the world changes so POI ids move. */
+  clearSafehouses(): void {
+    this.db.exec('DELETE FROM safehouses');
   }
 
   findSafehouse(poiId: number): StoredSafehouse | null {

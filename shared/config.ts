@@ -28,12 +28,31 @@ export interface WorldConfig {
 
 export const WORLD: WorldConfig = {
   seed: 1337,
-  blocksX: 8,
-  blocksZ: 8,
+  // 40 x 72 m = 2880 m, matching the asteroid frame in `TERRAIN_M.half`.
+  blocksX: 40,
+  blocksZ: 40,
   blockSize: 56,
   roadWidth: 16,
   sidewalk: 3,
 };
+
+/** Geometry of the eight city districts. Pure data: no randomness. */
+export const DISTRICTS = {
+  /** Flat plateau core, absolutely level at y = 0. */
+  downtownRadius: 432,
+  /** Inner ring: shops, night markets, LS Customs. */
+  commercialRadius: 760,
+  /** Outer ring on the east and south side. */
+  residentialRadius: 1080,
+  /** Harbour: the land ring around the carved bay at (-950, -560). */
+  industrial: { x: -950, z: -560, radius: 620 },
+  /** Impact crater bowl and rim. */
+  mine: { x: 520, z: 640, radius: 300 },
+  /** Trench carved along this axis, `halfWidth` metres either side. */
+  canyon: { angle: 0.55, halfWidth: 110 },
+  /** Northern ridge arc, as an atan2(z, x) angle window. */
+  mountain: { from: -2.4, to: -1.8 },
+} as const;
 
 /** Grade limits for wheels: above `limitDeg` a car stalls instead of climbing. */
 export const VEHICLE_SLOPE = {
@@ -559,9 +578,16 @@ export const GANG = {
 } as const;
 
 export const SAFEHOUSE_CONFIG = {
-  /** Purchase prices ordered from the cheapest (outer districts) to the priciest (center). */
-  prices: [600, 700, 900, 1150, 1500] as readonly number[],
-  count: 5,
+  /**
+   * 22 unique purchase prices, ascending from the cheapest outer district to the
+   * priciest downtown penthouse. The generator assigns a price band per district
+   * and consumes one value per safehouse, so every price is used exactly once.
+   */
+  prices: [
+    500, 620, 740, 860, 980, 1100, 1240, 1380, 1520, 1680, 1850,
+    2020, 2200, 2400, 2600, 2820, 3050, 3300, 3560, 3850, 4300, 5200,
+  ] as readonly number[],
+  count: 22,
   /** Wanted stars that can be shaken off when resting while evading. */
   wantedStarsCleared: 2,
   /** Resting cannot clear stars again before this delay. */

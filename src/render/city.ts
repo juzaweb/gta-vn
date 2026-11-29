@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityLayout, PoiPoint } from '../../shared/city';
+import { getTerrain, heightAt, isLand } from '../../shared/terrain';
 
 export interface CityRender {
   ground: THREE.Mesh;
@@ -178,9 +179,10 @@ function addStreetLamps(
   layout: CityLayout,
   scene: THREE.Scene,
 ): { headMaterial: THREE.MeshStandardMaterial } {
+  const terrain = getTerrain(layout.seed);
   const half = layout.size / 2;
   const offset = layout.roadWidth / 2 + 1.4;
-  const positions: Array<{ x: number; z: number }> = [];
+  const positions: Array<{ x: number; z: number; y: number }> = [];
   for (let i = 0; i <= layout.blocksX; i++) {
     for (let j = 0; j <= layout.blocksZ; j++) {
       const cx = -half + i * layout.pitch;
@@ -190,7 +192,9 @@ function addStreetLamps(
           const x = cx + sx * offset;
           const z = cz + sz * offset;
           if (Math.abs(x) > half - 3 || Math.abs(z) > half - 3) continue;
-          positions.push({ x, z });
+          // Lamps only stand on built ground; the void edge has no roads.
+          if (!isLand(terrain, x, z)) continue;
+          positions.push({ x, z, y: heightAt(terrain, x, z) });
         }
       }
     }
@@ -220,13 +224,13 @@ function addStreetLamps(
 
   const dummy = new THREE.Object3D();
   positions.forEach((spot, index) => {
-    dummy.position.set(spot.x, 2.45, spot.z);
+    dummy.position.set(spot.x, spot.y + 2.45, spot.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     poles.setMatrixAt(index, dummy.matrix);
 
-    dummy.position.set(spot.x, 4.92, spot.z);
+    dummy.position.set(spot.x, spot.y + 4.92, spot.z);
     dummy.updateMatrix();
     heads.setMatrixAt(index, dummy.matrix);
   });
@@ -294,7 +298,7 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
   const geometries: THREE.BufferGeometry[] = [];
   for (const building of layout.buildings) {
     const geometry = new THREE.BoxGeometry(building.w, building.h, building.d);
-    geometry.translate(building.x, building.h / 2, building.z);
+    geometry.translate(building.x, building.y + building.h / 2, building.z);
     scaleBoxUV(geometry, building.w, building.h, building.d);
 
     const color = new THREE.Color(building.color);
@@ -342,13 +346,13 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
 
   const dummy = new THREE.Object3D();
   layout.trees.forEach((tree, index) => {
-    dummy.position.set(tree.x, 0.95 * tree.scale, tree.z);
+    dummy.position.set(tree.x, tree.y + 0.95 * tree.scale, tree.z);
     dummy.scale.setScalar(tree.scale);
     dummy.rotation.set(0, tree.x * 0.35, 0);
     dummy.updateMatrix();
     treeTrunks.setMatrixAt(index, dummy.matrix);
 
-    dummy.position.set(tree.x, 2.25 * tree.scale, tree.z);
+    dummy.position.set(tree.x, tree.y + 2.25 * tree.scale, tree.z);
     dummy.rotation.set(tree.z * 0.2, tree.x * 0.6, 0);
     dummy.updateMatrix();
     treeLeaves.setMatrixAt(index, dummy.matrix);
@@ -394,7 +398,7 @@ function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
   for (const poi of pois) {
     const color = POI_COLORS[poi.kind];
     const group = new THREE.Group();
-    group.position.set(poi.x, 0, poi.z);
+    group.position.set(poi.x, poi.y, poi.z);
     group.rotation.y = poi.yaw;
 
     const ringGeo = new THREE.RingGeometry(poi.radius - 0.25, poi.radius, 28);

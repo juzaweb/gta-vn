@@ -485,6 +485,15 @@ export class GameRoom {
   }
 
   private loadSafehouses(): void {
+    // POI ids are derived from the generated map, so a new world version makes
+    // every stored ownership row point at a different building. Drop them once
+    // per version instead of handing a player the wrong safehouse.
+    const version = this.city.version;
+    const stored = this.profiles.getMeta('safehouse_version');
+    if (stored !== version) {
+      if (stored !== null) this.profiles.clearSafehouses();
+      this.profiles.setMeta('safehouse_version', version);
+    }
     for (const house of this.profiles.listSafehouses()) this.safehouses.set(house.poiId, house);
   }
 

@@ -129,7 +129,12 @@ describe('game room', () => {
     const room = new GameRoom(store);
     const shooter = room.addPlayer(fakeConnection([]), TOKEN_A, 'Shooter');
     const victim = room.addPlayer(fakeConnection([]), TOKEN_B, 'Victim');
-    const building = room.city.buildings[0];
+    // Pick a tower tall enough that the round cannot clear it: the world now
+    // also contains low container stacks, which a shot legitimately flies over.
+    const building = room.city.buildings
+      .filter((b) => b.h >= 12 && b.d >= 8)
+      .sort((a, b) => b.h - a.h)[0];
+    expect(building).toBeDefined();
     shooter.move.x = building.x;
     shooter.move.z = building.z + building.d / 2 + 1.2;
     shooter.move.yaw = 0;
@@ -1034,7 +1039,9 @@ describe('helicopter and parachute', () => {
       clock += 1 / 20;
       room.handleInput(pilot, heliInput(seq));
     }
-    expect(pilot.move.y).toBe(0);
+    // The pads sit on real terrain now, so the landing height is the ground
+    // under the pilot, not the old flat y = 0 plane.
+    expect(pilot.move.y).toBeCloseTo(room.world.ground(pilot.move.x, pilot.move.z), 3);
     expect(pilot.move.onGround).toBe(true);
     expect(pilot.move.parachuting).toBe(false);
     expect(pilot.hp).toBe(hpBefore);
