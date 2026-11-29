@@ -3,6 +3,7 @@ import { TIME_CYCLE } from '../../shared/config';
 import type { WeatherKind } from '../../shared/config';
 import { clamp, forwardX, forwardZ, lerp } from '../../shared/math';
 import { normalizeWorldTime } from '../../shared/worldTime';
+import { createSpaceSky } from './sky';
 
 export interface HeadlightTarget {
   x: number;
@@ -17,12 +18,13 @@ export interface SceneBundle {
   renderer: THREE.WebGLRenderer;
   sun: THREE.DirectionalLight;
   resize(): void;
-  followPlayer(x: number, z: number): void;
+  followPlayer(x: number, y: number, z: number): void;
   /** Blend sky, fog, sun and exposure toward the synced clock and weather. */
   setEnvironment(worldTime: number, weather: WeatherKind, dt: number): void;
   /** Move (or hide) the single real headlight spotlight used by the driven car. */
   setHeadlights(target: HeadlightTarget | null): void;
   render(): void;
+  dispose(): void;
 }
 
 interface PaletteStop {
@@ -61,170 +63,170 @@ interface Palette {
 const STOPS: PaletteStop[] = [
   {
     t: 0,
-    top: 0x0a1220,
-    horizon: 0x182a44,
-    bottom: 0x0a0e15,
-    fog: 0x14202f,
-    sun: 0x4a5f8a,
-    hemiSky: 0x6c88ad,
-    hemiGround: 0x283241,
-    sunIntensity: 0.4,
-    hemiIntensity: 0.85,
-    exposure: 1.02,
+    top: 0x02040a,
+    horizon: 0x0c1624,
+    bottom: 0x02030a,
+    fog: 0x0a1019,
+    sun: 0x5a78b0,
+    hemiSky: 0x5f7ea8,
+    hemiGround: 0x1c2430,
+    sunIntensity: 0.35,
+    hemiIntensity: 0.8,
+    exposure: 1.05,
     stars: 1,
     fogNear: 130,
-    fogFar: 430,
+    fogFar: 640,
   },
   {
     t: 0.2,
-    top: 0x0c1524,
-    horizon: 0x1c304c,
-    bottom: 0x0c1018,
-    fog: 0x172433,
-    sun: 0x58729b,
-    hemiSky: 0x7590b4,
-    hemiGround: 0x2c3646,
-    sunIntensity: 0.45,
-    hemiIntensity: 0.9,
-    exposure: 1.02,
-    stars: 0.9,
-    fogNear: 120,
-    fogFar: 420,
+    top: 0x03060e,
+    horizon: 0x0f1a2c,
+    bottom: 0x020309,
+    fog: 0x0b121d,
+    sun: 0x647fb2,
+    hemiSky: 0x6684ac,
+    hemiGround: 0x202936,
+    sunIntensity: 0.4,
+    hemiIntensity: 0.85,
+    exposure: 1.05,
+    stars: 0.96,
+    fogNear: 130,
+    fogFar: 650,
   },
   {
     t: 0.26,
-    top: 0x3a4a78,
-    horizon: 0xf0a878,
-    bottom: 0x4a3c3a,
-    fog: 0xc9a08a,
+    top: 0x050810,
+    horizon: 0x5a3a3c,
+    bottom: 0x0d0a10,
+    fog: 0x241d28,
     sun: 0xffb27a,
     hemiSky: 0x6f7fa8,
     hemiGround: 0x3d3730,
-    sunIntensity: 0.9,
+    sunIntensity: 0.85,
     hemiIntensity: 0.75,
     exposure: 1,
-    stars: 0.15,
-    fogNear: 90,
-    fogFar: 360,
+    stars: 0.62,
+    fogNear: 150,
+    fogFar: 700,
   },
   {
     t: 0.33,
-    top: 0x4a7fc8,
-    horizon: 0xd7e4ef,
-    bottom: 0x8a9096,
-    fog: 0xc9d8e6,
+    top: 0x04070f,
+    horizon: 0x2a3550,
+    bottom: 0x03040b,
+    fog: 0x121a28,
     sun: 0xfff0d4,
     hemiSky: 0xcfe2ff,
-    hemiGround: 0x494237,
+    hemiGround: 0x3a3a38,
     sunIntensity: 2.1,
     hemiIntensity: 1.45,
     exposure: 1.02,
-    stars: 0,
-    fogNear: 170,
-    fogFar: 460,
+    stars: 0.56,
+    fogNear: 220,
+    fogFar: 780,
   },
   {
     t: 0.5,
-    top: 0x3f78c8,
-    horizon: 0xd2e2f2,
-    bottom: 0x8f959b,
-    fog: 0xc3d5e6,
+    top: 0x03060d,
+    horizon: 0x33405c,
+    bottom: 0x02040b,
+    fog: 0x141c2a,
     sun: 0xfff6e0,
-    hemiSky: 0xcfe2ff,
-    hemiGround: 0x494237,
-    sunIntensity: 2.6,
+    hemiSky: 0xd2e6ff,
+    hemiGround: 0x3d3d39,
+    sunIntensity: 2.7,
     hemiIntensity: 1.55,
     exposure: 1.02,
-    stars: 0,
-    fogNear: 180,
-    fogFar: 480,
+    stars: 0.5,
+    fogNear: 240,
+    fogFar: 800,
   },
   {
     t: 0.66,
-    top: 0x4a7ec0,
-    horizon: 0xd8dfe6,
-    bottom: 0x8b8d90,
-    fog: 0xc8d2dc,
+    top: 0x03060d,
+    horizon: 0x2c3852,
+    bottom: 0x02040b,
+    fog: 0x131b28,
     sun: 0xfff0d4,
     hemiSky: 0xc6dbf5,
-    hemiGround: 0x494237,
+    hemiGround: 0x3b3b37,
     sunIntensity: 2.3,
     hemiIntensity: 1.5,
     exposure: 1.02,
-    stars: 0,
-    fogNear: 180,
-    fogFar: 470,
+    stars: 0.56,
+    fogNear: 230,
+    fogFar: 790,
   },
   {
     t: 0.73,
-    top: 0x5576b0,
-    horizon: 0xffc486,
-    bottom: 0x7a6252,
-    fog: 0xe2b795,
+    top: 0x050810,
+    horizon: 0x4a3a44,
+    bottom: 0x080710,
+    fog: 0x241f28,
     sun: 0xffc98a,
     hemiSky: 0xa9b8d8,
-    hemiGround: 0x53473c,
-    sunIntensity: 1.8,
-    hemiIntensity: 1.1,
+    hemiGround: 0x443c34,
+    sunIntensity: 1.7,
+    hemiIntensity: 1.05,
     exposure: 1.03,
-    stars: 0,
-    fogNear: 150,
-    fogFar: 420,
+    stars: 0.68,
+    fogNear: 200,
+    fogFar: 740,
   },
   {
     t: 0.785,
-    top: 0x2e2f5e,
-    horizon: 0xff7a3c,
-    bottom: 0x4a3340,
-    fog: 0xc97e63,
+    top: 0x05060f,
+    horizon: 0x5a3038,
+    bottom: 0x090810,
+    fog: 0x26191f,
     sun: 0xff8a4a,
     hemiSky: 0x7b6f9c,
-    hemiGround: 0x352a28,
-    sunIntensity: 0.85,
+    hemiGround: 0x2f2724,
+    sunIntensity: 0.8,
     hemiIntensity: 0.7,
     exposure: 1,
-    stars: 0.1,
-    fogNear: 110,
-    fogFar: 360,
+    stars: 0.86,
+    fogNear: 160,
+    fogFar: 700,
   },
   {
     t: 0.85,
-    top: 0x111c30,
-    horizon: 0x243a58,
-    bottom: 0x0d121c,
-    fog: 0x1b2939,
+    top: 0x02050c,
+    horizon: 0x141d30,
+    bottom: 0x02030a,
+    fog: 0x0d1420,
     sun: 0x5c769f,
     hemiSky: 0x7b95b8,
-    hemiGround: 0x2f3a4a,
-    sunIntensity: 0.48,
+    hemiGround: 0x232c38,
+    sunIntensity: 0.45,
     hemiIntensity: 0.9,
-    exposure: 1.02,
-    stars: 0.85,
-    fogNear: 120,
-    fogFar: 410,
+    exposure: 1.03,
+    stars: 0.97,
+    fogNear: 140,
+    fogFar: 660,
   },
   {
     t: 1,
-    top: 0x0a1220,
-    horizon: 0x182a44,
-    bottom: 0x0a0e15,
-    fog: 0x14202f,
-    sun: 0x4a5f8a,
-    hemiSky: 0x6c88ad,
-    hemiGround: 0x283241,
-    sunIntensity: 0.4,
-    hemiIntensity: 0.85,
-    exposure: 1.02,
+    top: 0x02040a,
+    horizon: 0x0c1624,
+    bottom: 0x02030a,
+    fog: 0x0a1019,
+    sun: 0x5a78b0,
+    hemiSky: 0x5f7ea8,
+    hemiGround: 0x1c2430,
+    sunIntensity: 0.35,
+    hemiIntensity: 0.8,
+    exposure: 1.05,
     stars: 1,
     fogNear: 130,
-    fogFar: 430,
+    fogFar: 640,
   },
 ];
 
-const RAIN_SKY = new THREE.Color(0x46525f);
-const RAIN_FOG = new THREE.Color(0x8b98a6);
-const FOG_SKY = new THREE.Color(0xa7b3bd);
-const FOG_HAZE = new THREE.Color(0xb4bfc9);
+const RAIN_SKY = new THREE.Color(0x2a3340);
+const RAIN_FOG = new THREE.Color(0x5c6a78);
+const FOG_SKY = new THREE.Color(0x4e5b68);
+const FOG_HAZE = new THREE.Color(0x707d8a);
 
 function makePalette(): Palette {
   return {
@@ -284,20 +286,20 @@ function samplePalette(worldTime: number, weather: WeatherKind, out: Palette): v
     out.fog.lerp(RAIN_FOG, 0.6);
     out.sunIntensity *= 0.45;
     out.hemiIntensity *= 0.95;
-    out.fogNear = Math.min(out.fogNear, 70);
-    out.fogFar = Math.min(out.fogFar, 300);
+    out.fogNear = Math.min(out.fogNear, 110);
+    out.fogFar = Math.min(out.fogFar, 470);
     out.exposure *= 0.95;
-    out.stars = 0;
+    out.stars *= 0.2;
   } else if (weather === 'fog') {
     out.top.lerp(FOG_SKY, 0.7);
     out.horizon.lerp(FOG_SKY, 0.8);
     out.fog.lerp(FOG_HAZE, 0.85);
     out.sunIntensity *= 0.35;
     out.hemiIntensity *= 1.15;
-    out.fogNear = 25;
-    out.fogFar = 170;
+    out.fogNear = 45;
+    out.fogFar = 430;
     out.exposure *= 1.01;
-    out.stars = 0;
+    out.stars *= 0.15;
   }
 }
 
@@ -333,8 +335,8 @@ export function createScene(container: HTMLElement): SceneBundle {
   renderer.domElement.classList.add('game-canvas');
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xd7e4ef);
-  scene.fog = new THREE.Fog(0xc3d5e6, 170, 460);
+  scene.background = new THREE.Color(0x05070c);
+  scene.fog = new THREE.Fog(0x141c2a, 240, 800);
 
   const camera = new THREE.PerspectiveCamera(
     64,
@@ -343,58 +345,8 @@ export function createScene(container: HTMLElement): SceneBundle {
     1200,
   );
 
-  const skyGeometry = new THREE.SphereGeometry(900, 32, 16);
-  const skyMaterial = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      topColor: { value: new THREE.Color(0x4a7fc8) },
-      horizonColor: { value: new THREE.Color(0xd7e4ef) },
-      bottomColor: { value: new THREE.Color(0x8a9096) },
-      starOpacity: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPosition;
-      void main() {
-        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-        vWorldPosition = worldPosition.xyz;
-        gl_Position = projectionMatrix * viewMatrix * worldPosition;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 topColor;
-      uniform vec3 horizonColor;
-      uniform vec3 bottomColor;
-      uniform float starOpacity;
-      varying vec3 vWorldPosition;
-
-      float hash(vec3 p) {
-        return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
-      }
-
-      void main() {
-        vec3 dir = normalize(vWorldPosition);
-        float height = dir.y;
-        vec3 color;
-        if (height >= 0.0) {
-          color = mix(horizonColor, topColor, pow(clamp(height * 1.6, 0.0, 1.0), 0.85));
-        } else {
-          color = mix(horizonColor, bottomColor, clamp(-height * 3.0, 0.0, 1.0));
-        }
-        if (starOpacity > 0.01 && height > 0.04) {
-          vec3 cell = floor(dir * 240.0);
-          float star = step(0.9975, hash(cell));
-          float twinkle = 0.65 + 0.35 * hash(cell + 7.0);
-          color += vec3(0.82, 0.88, 1.0) * star * twinkle * starOpacity * smoothstep(0.04, 0.3, height);
-        }
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-  });
-  const sky = new THREE.Mesh(skyGeometry, skyMaterial);
-  sky.frustumCulled = false;
-  scene.add(sky);
+  const sky = createSpaceSky();
+  scene.add(sky.group);
 
   const hemi = new THREE.HemisphereLight(0xcfe2ff, 0x494237, 1.55);
   scene.add(hemi);
@@ -408,7 +360,7 @@ export function createScene(container: HTMLElement): SceneBundle {
   sun.shadow.camera.top = 95;
   sun.shadow.camera.bottom = -95;
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 380;
+  sun.shadow.camera.far = 520;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   scene.add(sun);
@@ -425,11 +377,13 @@ export function createScene(container: HTMLElement): SceneBundle {
   const sunDirection = new THREE.Vector3(0.5, 0.8, 0.3).normalize();
 
   const applyPalette = () => {
-    (skyMaterial.uniforms.topColor.value as THREE.Color).copy(currentPalette.top);
-    (skyMaterial.uniforms.horizonColor.value as THREE.Color).copy(currentPalette.horizon);
-    (skyMaterial.uniforms.bottomColor.value as THREE.Color).copy(currentPalette.bottom);
-    (skyMaterial.uniforms.starOpacity.value as number) = currentPalette.stars;
-    scene.background = currentPalette.fog;
+    sky.setPalette({
+      top: currentPalette.top,
+      horizon: currentPalette.horizon,
+      bottom: currentPalette.bottom,
+      stars: currentPalette.stars,
+      sunIntensity: currentPalette.sunIntensity,
+    });
     const fog = scene.fog;
     if (fog instanceof THREE.Fog) {
       fog.color.copy(currentPalette.fog);
@@ -461,9 +415,14 @@ export function createScene(container: HTMLElement): SceneBundle {
     renderer,
     sun,
     resize: handleResize,
-    followPlayer(x: number, z: number) {
-      sun.position.set(x + sunDirection.x * 180, Math.max(28, sunDirection.y * 180), z + sunDirection.z * 180);
-      sun.target.position.set(x, 0, z);
+    followPlayer(x: number, y: number, z: number) {
+      // The shadow box rides with the player, so the map edge is never in view.
+      sun.position.set(
+        x + sunDirection.x * 210,
+        y + Math.max(40, sunDirection.y * 210),
+        z + sunDirection.z * 210,
+      );
+      sun.target.position.set(x, y, z);
       sun.target.updateMatrixWorld();
     },
     setEnvironment(worldTime: number, weather: WeatherKind, dt: number) {
@@ -488,7 +447,13 @@ export function createScene(container: HTMLElement): SceneBundle {
       headlight.intensity = 170;
     },
     render() {
+      sky.follow(camera.position);
       renderer.render(scene, camera);
+    },
+    dispose() {
+      window.removeEventListener('resize', handleResize);
+      scene.remove(sky.group);
+      sky.dispose();
     },
   };
 }

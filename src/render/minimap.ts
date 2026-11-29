@@ -35,11 +35,44 @@ export interface MinimapSafehouse {
   spawn: boolean;
 }
 
-const VIEW_RADIUS = 85;
+const VIEW_RADIUS = 200;
 const SAFEHOUSE_COLOR = '#4bd488';
 
 function colorToCss(color: number): string {
   return `#${(color & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+/** A chevron on the minimap rim pointing at an off-screen POI. */
+function drawRimArrow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cz: number,
+  radius: number,
+  dx: number,
+  dz: number,
+  color: string,
+  px: number,
+): void {
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return;
+  const ex = cx + (dx / dist) * radius;
+  const ez = cz + (dz / dist) * radius;
+  const angle = Math.atan2(dz, dx);
+  ctx.save();
+  ctx.translate(ex, ez);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(7 * px, 0);
+  ctx.lineTo(-4 * px, 5 * px);
+  ctx.lineTo(-1.5 * px, 0);
+  ctx.lineTo(-4 * px, -5 * px);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
+  ctx.lineWidth = px;
+  ctx.stroke();
+  ctx.restore();
 }
 
 export class MinimapRenderer {
@@ -73,6 +106,8 @@ export class MinimapRenderer {
     const size = this.size;
     const half = size / 2;
     const scale = size / (VIEW_RADIUS * 2);
+    // World units per screen pixel, so markers stay readable at 200 m radius.
+    const px = 1 / scale;
 
     ctx.clearRect(0, 0, size, size);
     ctx.save();
@@ -92,16 +127,12 @@ export class MinimapRenderer {
 
     ctx.fillStyle = 'rgba(220, 226, 235, 0.75)';
     for (const vehicle of vehicles) {
-      if (Math.abs(vehicle.x - self.x) > VIEW_RADIUS || Math.abs(vehicle.z - self.z) > VIEW_RADIUS) {
-        continue;
-      }
-      ctx.fillRect(vehicle.x - 1.4, vehicle.z - 1.4, 2.8, 2.8);
+      if (Math.hypot(vehicle.x - self.x, vehicle.z - self.z) > VIEW_RADIUS) continue;
+      ctx.fillRect(vehicle.x - 1.4 * px, vehicle.z - 1.4 * px, 2.8 * px, 2.8 * px);
     }
 
     for (const poi of pois) {
-      if (Math.abs(poi.x - self.x) > VIEW_RADIUS || Math.abs(poi.z - self.z) > VIEW_RADIUS) {
-        continue;
-      }
+      if (poi.kind === 'safehouse') continue;
       const color =
         poi.kind === 'ammu'
           ? '#e63946'
@@ -111,20 +142,17 @@ export class MinimapRenderer {
               ? '#9b5de5'
               : poi.kind === 'robbery'
                 ? '#f0b429'
-                : poi.kind === 'safehouse'
-                  ? SAFEHOUSE_COLOR
-                  : poi.kind === 'bank'
-                    ? '#f5c518'
-                    : poi.kind === 'fence'
-                      ? '#c084fc'
-                      : poi.kind === 'helipad'
-                        ? '#f0b429'
-                        : poi.kind === 'bounty'
-                          ? '#ff4d3d'
-                          : poi.kind === 'casino'
-                            ? '#e879f9'
-                            : '#ff7b00';
-      if (poi.kind === 'safehouse') continue;
+                : poi.kind === 'bank'
+                  ? '#f5c518'
+                  : poi.kind === 'fence'
+                    ? '#c084fc'
+                    : poi.kind === 'helipad'
+                      ? '#f0b429'
+                      : poi.kind === 'bounty'
+                        ? '#ff4d3d'
+                        : poi.kind === 'casino'
+                          ? '#e879f9'
+                          : '#ff7b00';
       const label =
         poi.kind === 'ammu'
           ? 'A'
@@ -145,63 +173,68 @@ export class MinimapRenderer {
                         : poi.kind === 'casino'
                           ? 'C'
                           : 'D';
+      const dx = poi.x - self.x;
+      const dz = poi.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > VIEW_RADIUS) {
+        drawRimArrow(ctx, self.x, self.z, VIEW_RADIUS - 12 * px, dx, dz, color, px);
+        continue;
+      }
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(poi.x, poi.z, 4.2, 0, Math.PI * 2);
+      ctx.arc(poi.x, poi.z, 5.2 * px, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = px;
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 5.4px system-ui, sans-serif';
+      ctx.font = `bold ${6.6 * px}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, poi.x, poi.z + 0.3);
+      ctx.fillText(label, poi.x, poi.z + 0.4 * px);
     }
 
     for (const player of players) {
       if (player.self) continue;
-      const outside =
-        Math.abs(player.x - self.x) > VIEW_RADIUS || Math.abs(player.z - self.z) > VIEW_RADIUS;
-      if (outside) {
+      const dx = player.x - self.x;
+      const dz = player.z - self.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > VIEW_RADIUS) {
         // Gang mates stay visible from anywhere via a clamped rim marker.
         if (player.gangColor === undefined || player.dead) continue;
-        const dx = player.x - self.x;
-        const dz = player.z - self.z;
-        const dist = Math.hypot(dx, dz);
-        const ratio = dist > 0.001 ? (VIEW_RADIUS - 5) / dist : 0;
+        const ratio = dist > 0.001 ? (VIEW_RADIUS - 5 * px) / dist : 0;
         const ex = self.x + dx * ratio;
         const ez = self.z + dz * ratio;
         ctx.fillStyle = colorToCss(player.gangColor);
         ctx.beginPath();
-        ctx.arc(ex, ez, 3, 0, Math.PI * 2);
+        ctx.arc(ex, ez, 3 * px, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = 'rgba(10, 12, 16, 0.85)';
-        ctx.lineWidth = 0.9;
+        ctx.lineWidth = px;
         ctx.stroke();
         continue;
       }
       ctx.fillStyle = player.dead ? 'rgba(140, 145, 150, 0.6)' : '#e8503a';
       ctx.beginPath();
-      ctx.arc(player.x, player.z, 2.6, 0, Math.PI * 2);
+      ctx.arc(player.x, player.z, 2.8 * px, 0, Math.PI * 2);
       ctx.fill();
       if (player.gangColor !== undefined && !player.dead) {
         ctx.strokeStyle = colorToCss(player.gangColor);
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.6 * px;
         ctx.beginPath();
-        ctx.arc(player.x, player.z, 4.4, 0, Math.PI * 2);
+        ctx.arc(player.x, player.z, 4.6 * px, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.8)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = px;
       ctx.beginPath();
-      ctx.arc(player.x, player.z, 2.6, 0, Math.PI * 2);
+      ctx.arc(player.x, player.z, 2.8 * px, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     for (const house of safehouses) {
       ctx.fillStyle = house.owned ? SAFEHOUSE_COLOR : house.shared ? '#8fe6b0' : '#7d8a95';
-      const s = 4.6;
+      const s = 5.4 * px;
       ctx.beginPath();
       ctx.moveTo(house.x, house.z - s);
       ctx.lineTo(house.x + s, house.z);
@@ -213,13 +246,13 @@ export class MinimapRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = px;
       ctx.stroke();
       if (house.spawn) {
         ctx.strokeStyle = SAFEHOUSE_COLOR;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.4 * px;
         ctx.beginPath();
-        ctx.arc(house.x, house.z, s + 2.2, 0, Math.PI * 2);
+        ctx.arc(house.x, house.z, s + 2.4 * px, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -227,15 +260,13 @@ export class MinimapRenderer {
     const sirenRed = Math.floor(performance.now() / 220) % 2 === 0;
     for (const cop of cops) {
       if (cop.dead) continue;
-      if (Math.abs(cop.x - self.x) > VIEW_RADIUS || Math.abs(cop.z - self.z) > VIEW_RADIUS) {
-        continue;
-      }
+      if (Math.hypot(cop.x - self.x, cop.z - self.z) > VIEW_RADIUS) continue;
       ctx.fillStyle = sirenRed ? '#ff3b30' : '#2f80ed';
       ctx.beginPath();
-      ctx.arc(cop.x, cop.z, 2.8, 0, Math.PI * 2);
+      ctx.arc(cop.x, cop.z, 3 * px, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = 'rgba(10, 12, 16, 0.85)';
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = px;
       ctx.stroke();
     }
 
@@ -377,6 +408,8 @@ export class MinimapRenderer {
     }
 
     ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(-self.yaw);
     ctx.fillStyle = '#f0b429';
     ctx.strokeStyle = 'rgba(12, 14, 18, 0.85)';
     ctx.lineWidth = 1.2;

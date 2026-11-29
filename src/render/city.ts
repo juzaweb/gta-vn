@@ -1,20 +1,81 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityLayout, PoiPoint } from '../../shared/city';
-import { getTerrain, heightAt, isLand } from '../../shared/terrain';
+import { TERRAIN_M, getTerrain, heightAt, isLand } from '../../shared/terrain';
+import type { TerrainData } from '../../shared/terrain';
+import { createBuildingRender } from './buildings';
+import type { BuildingRender } from './buildings';
+import { createRoadRender } from './roads';
+import type { RoadRender } from './roads';
+import { createTerrainRender } from './terrain';
+import type { TerrainRender } from './terrain';
 
-export interface CityRender {
-  ground: THREE.Mesh;
-  buildings: THREE.Mesh;
-  treeTrunks: THREE.InstancedMesh;
-  treeLeaves: THREE.InstancedMesh;
-  mapCanvas: HTMLCanvasElement;
-  texture: THREE.CanvasTexture;
-  /** 0 = full day, 1 = deep night. Lights up windows and street lamps. */
-  setNight(nightFactor: number): void;
+const POI_VISIBLE_RADIUS = 700;
+const POI_UPDATE_STEP = 48;
+
+export interface CityRenderStats {
+  terrainChunks: number;
+  roadChunks: number;
+  buildingChunks: number;
 }
 
-export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasElement {
+export interface CityRender {
+  /** Baked top-down canvas for the minimap and the full-screen map. */
+  mapCanvas: HTMLCanvasElement;
+  /** 0 = full day, 1 = deep night. Lights up windows and street lamps. */
+  setNight(nightFactor: number): void;
+  /** Stream terrain, roads, buildings and POIs around the player. */
+  update(x: number, y: number, z: number): void;
+  stats(): CityRenderStats;
+  dispose(): void;
+}
+
+const MAP_COLORS = {
+  space: '#070b12',
+  cityGround: '#55574f',
+  lowRock: '#333842',
+  grass: '#3f5740',
+  lowland: '#525b3c',
+  dry: '#6a6547',
+  rock: '#77705f',
+  peak: '#9aa0a6',
+  asphalt: '#3a3d43',
+  sidewalk: '#8b8d85',
+  lot: '#6b6d66',
+  buildInner: '#797b73',
+  building: '#5f6159',
+  lane: '#d9cd92',
+  parking: 'rgba(240, 240, 235, 0.42)',
+};
+
+function mapLandColor(h: number, rr: number): string {
+  if (rr <= TERRAIN_M.cityDisc) return MAP_COLORS.cityGround;
+  if (h < -10) return MAP_COLORS.lowRock;
+  if (h < 8) return MAP_COLORS.grass;
+  if (h < 30) return MAP_COLORS.lowland;
+  if (h < 70) return MAP_COLORS.dry;
+  if (h < 115) return MAP_COLORS.rock;
+  return MAP_COLORS.peak;
+}
+
+/** Nearest heightfield sample, for the cheap top-down map shading. */
+function sampleGrid(terrainData: TerrainData, x: number, z: number): { h: number; land: boolean } {
+  const n = terrainData.n;
+  const res = terrainData.res;
+  const ix = Math.min(n - 1, Math.max(0, Math.round((x + terrainData.half) / res)));
+  const iz = Math.min(n - 1, Math.max(0, Math.round((z + terrainData.half) / res)));
+  const index = iz * n + ix;
+  return { h: terrainData.heights[index], land: terrainData.land[index] > 127 };
+}
+
+/**
+ * Bakes a top-down map for the UI only. The world itself no longer uses this
+ * texture, so it can stay at one map-friendly resolution.
+ */
+export function createCityCanvas(
+  layout: CityLayout,
+  terrainData: TerrainData,
+  pixels = 2048,
+): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = pixels;
   canvas.height = pixels;
@@ -26,29 +87,65 @@ export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasE
   const toPx = (value: number) => (value + half) * scale;
   const sizePx = (value: number) => value * scale;
 
-  ctx.fillStyle = '#5d6553';
+  ctx.fillStyle = MAP_COLORS.space;
   ctx.fillRect(0, 0, pixels, pixels);
 
-  ctx.fillStyle = '#484b51';
+  // Shade the asteroid with a coarse 4 px grid; only the land mask is drawn.
+  const cell = 4;
+  for (let py = 0; py < pixels; py += cell) {
+    const z = (py + cell / 2) / scale - half;
+    for (let px = 0; px < pixels; px += cell) {
+      const x = (px + cell / 2) / scale - half;
+      const sample = sampleGrid(terrainData, x, z);
+      if (!sample.land) continue;
+      ctx.fillStyle = mapLandColor(sample.h, Math.hypot(x, z));
+      ctx.fillRect(px, py, cell, cell);
+    }
+  }
+
+  // Asphalt strips, drawn only on solid ground.
+  const roadHalf = layout.roadWidth / 2;
+  ctx.fillStyle = MAP_COLORS.asphalt;
+  const piece = 24;
   for (let i = 0; i <= layout.blocksX; i++) {
-    const x = -half + i * layout.pitch;
-    ctx.fillRect(toPx(x - layout.roadWidth / 2), 0, sizePx(layout.roadWidth), pixels);
+    const centre = -half + i * layout.pitch;
+    for (let z = -half; z < half; z += piece) {
+      if (!isLand(terrainData, centre, z + piece / 2)) continue;
+      ctx.fillRect(
+        toPx(centre - roadHalf),
+        toPx(z),
+        sizePx(layout.roadWidth),
+        Math.ceil(sizePx(piece)),
+      );
+    }
   }
   for (let j = 0; j <= layout.blocksZ; j++) {
-    const z = -half + j * layout.pitch;
-    ctx.fillRect(0, toPx(z - layout.roadWidth / 2), pixels, sizePx(layout.roadWidth));
+    const centre = -half + j * layout.pitch;
+    for (let x = -half; x < half; x += piece) {
+      if (!isLand(terrainData, x + piece / 2, centre)) continue;
+      ctx.fillRect(
+        toPx(x),
+        toPx(centre - roadHalf),
+        Math.ceil(sizePx(piece)),
+        sizePx(layout.roadWidth),
+      );
+    }
   }
 
   for (const block of layout.blocks) {
     const x = toPx(block.x - block.w / 2);
     const z = toPx(block.z - block.d / 2);
-    ctx.fillStyle = '#9d9e96';
+    ctx.fillStyle = MAP_COLORS.sidewalk;
     ctx.fillRect(x, z, sizePx(block.w), sizePx(block.d));
 
     const inset = layout.sidewalk;
     const inner = block.w - inset * 2;
     ctx.fillStyle =
-      block.kind === 'park' ? '#4c6b3a' : block.kind === 'lot' ? '#6b6d66' : '#797b73';
+      block.kind === 'park'
+        ? '#4c6b3a'
+        : block.kind === 'lot'
+          ? MAP_COLORS.lot
+          : MAP_COLORS.buildInner;
     ctx.fillRect(
       toPx(block.x - inner / 2),
       toPx(block.z - inner / 2),
@@ -64,8 +161,8 @@ export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasE
     }
   }
 
+  ctx.fillStyle = MAP_COLORS.building;
   for (const building of layout.buildings) {
-    ctx.fillStyle = '#63655d';
     ctx.fillRect(
       toPx(building.x - building.w / 2),
       toPx(building.z - building.d / 2),
@@ -74,26 +171,32 @@ export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasE
     );
   }
 
-  ctx.strokeStyle = '#d9cd92';
+  ctx.strokeStyle = MAP_COLORS.lane;
   ctx.lineWidth = Math.max(1, sizePx(0.28));
   ctx.setLineDash([sizePx(3.2), sizePx(4.5)]);
   for (let i = 0; i <= layout.blocksX; i++) {
     const x = -half + i * layout.pitch;
-    ctx.beginPath();
-    ctx.moveTo(toPx(x), 0);
-    ctx.lineTo(toPx(x), pixels);
-    ctx.stroke();
+    for (let z = -half; z < half; z += piece) {
+      if (!isLand(terrainData, x, z + piece / 2)) continue;
+      ctx.beginPath();
+      ctx.moveTo(toPx(x), toPx(z));
+      ctx.lineTo(toPx(x), toPx(z + piece));
+      ctx.stroke();
+    }
   }
   for (let j = 0; j <= layout.blocksZ; j++) {
     const z = -half + j * layout.pitch;
-    ctx.beginPath();
-    ctx.moveTo(0, toPx(z));
-    ctx.lineTo(pixels, toPx(z));
-    ctx.stroke();
+    for (let x = -half; x < half; x += piece) {
+      if (!isLand(terrainData, x + piece / 2, z)) continue;
+      ctx.beginPath();
+      ctx.moveTo(toPx(x), toPx(z));
+      ctx.lineTo(toPx(x + piece), toPx(z));
+      ctx.stroke();
+    }
   }
   ctx.setLineDash([]);
 
-  ctx.strokeStyle = 'rgba(240, 240, 235, 0.42)';
+  ctx.strokeStyle = MAP_COLORS.parking;
   ctx.lineWidth = Math.max(1, sizePx(0.3));
   for (const spot of layout.parking) {
     const w = spot.yaw === 0 ? sizePx(2.4) : sizePx(5.2);
@@ -104,82 +207,11 @@ export function createCityCanvas(layout: CityLayout, pixels = 2048): HTMLCanvasE
   return canvas;
 }
 
-function createWindowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D không khả dụng');
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 128, 128);
-
-  const cell = 32;
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 4; col++) {
-      const lit = (row * 3 + col * 5) % 11 === 0;
-      const x = col * cell + 7;
-      const y = row * cell + 9;
-      ctx.fillStyle = lit ? '#ffe6a8' : '#35424d';
-      ctx.fillRect(x, y, 18, 14);
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.fillRect(x, y, 18, 3);
-      ctx.strokeStyle = 'rgba(70, 74, 78, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x + 0.5, y + 0.5, 17, 13);
-    }
-    ctx.fillStyle = 'rgba(120, 124, 126, 0.35)';
-    ctx.fillRect(0, row * cell + 27, 128, 2);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function createWindowEmissiveTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D không khả dụng');
-
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, 128, 128);
-
-  const cell = 32;
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 4; col++) {
-      const lit = (row * 3 + col * 5) % 11 === 0;
-      if (!lit) continue;
-      const x = col * cell + 7;
-      const y = row * cell + 9;
-      const gradient = ctx.createLinearGradient(x, y, x, y + 14);
-      gradient.addColorStop(0, '#fff0c4');
-      gradient.addColorStop(1, '#e7a452');
-      ctx.fillStyle = gradient;
-      ctx.fillRect(x, y, 18, 14);
-      ctx.fillStyle = 'rgba(255, 240, 200, 0.55)';
-      ctx.fillRect(x, y, 18, 3);
-    }
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
 function addStreetLamps(
   layout: CityLayout,
+  terrainData: TerrainData,
   scene: THREE.Scene,
-): { headMaterial: THREE.MeshStandardMaterial } {
-  const terrain = getTerrain(layout.seed);
+): { headMaterial: THREE.MeshStandardMaterial; meshes: THREE.InstancedMesh[]; geometries: THREE.BufferGeometry[]; materials: THREE.Material[] } {
   const half = layout.size / 2;
   const offset = layout.roadWidth / 2 + 1.4;
   const positions: Array<{ x: number; z: number; y: number }> = [];
@@ -192,15 +224,11 @@ function addStreetLamps(
           const x = cx + sx * offset;
           const z = cz + sz * offset;
           if (Math.abs(x) > half - 3 || Math.abs(z) > half - 3) continue;
-          // Lamps only stand on built ground; the void edge has no roads.
-          if (!isLand(terrain, x, z)) continue;
-          positions.push({ x, z, y: heightAt(terrain, x, z) });
+          if (!isLand(terrainData, x, z)) continue;
+          positions.push({ x, z, y: heightAt(terrainData, x, z) });
         }
       }
     }
-  }
-  if (positions.length === 0) {
-    return { headMaterial: new THREE.MeshStandardMaterial() };
   }
 
   const poleGeometry = new THREE.CylinderGeometry(0.1, 0.15, 4.9, 6);
@@ -216,11 +244,21 @@ function addStreetLamps(
     emissiveIntensity: 0,
     roughness: 0.4,
   });
+  const geometries = [poleGeometry, headGeometry];
+  const materials = [poleMaterial, headMaterial];
+  const count = positions.length;
+  if (count === 0) {
+    return { headMaterial, meshes: [], geometries, materials };
+  }
 
-  const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, positions.length);
-  const heads = new THREE.InstancedMesh(headGeometry, headMaterial, positions.length);
+  const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, count);
+  const heads = new THREE.InstancedMesh(headGeometry, headMaterial, count);
   poles.castShadow = true;
   poles.receiveShadow = true;
+  // The instance matrices scatter far beyond the origin, so skip the
+  // per-geometry bounding sphere test and keep both draws alive.
+  poles.frustumCulled = false;
+  heads.frustumCulled = false;
 
   const dummy = new THREE.Object3D();
   positions.forEach((spot, index) => {
@@ -238,95 +276,17 @@ function addStreetLamps(
   heads.instanceMatrix.needsUpdate = true;
   scene.add(poles, heads);
 
-  return { headMaterial };
+  return { headMaterial, meshes: [poles, heads], geometries, materials };
 }
 
-function scaleBoxUV(
-  geometry: THREE.BoxGeometry,
-  width: number,
-  height: number,
-  depth: number,
-): void {
-  const uv = geometry.attributes.uv as THREE.BufferAttribute;
-  const normal = geometry.attributes.normal as THREE.BufferAttribute;
-  const tile = 12;
-  for (let i = 0; i < uv.count; i++) {
-    const nx = Math.abs(normal.getX(i));
-    const ny = Math.abs(normal.getY(i));
-    if (ny > 0.5) {
-      uv.setXY(i, 0.02, 0.02);
-      continue;
-    }
-    const su = (nx > 0.5 ? depth : width) / tile;
-    const sv = height / tile;
-    uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
-  }
-  uv.needsUpdate = true;
-}
-
-export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRender {
-  const mapCanvas = createCityCanvas(layout, 2048);
-  const texture = new THREE.CanvasTexture(mapCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-
-  const groundGeometry = new THREE.PlaneGeometry(layout.size, layout.size);
-  groundGeometry.rotateX(-Math.PI / 2);
-  const groundMaterial = new THREE.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.96,
-    metalness: 0,
-    emissive: 0x3d4f6b,
-    emissiveIntensity: 0,
-  });
-  const ground = new THREE.Mesh(groundGeometry, groundMaterial);
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  const windowTexture = createWindowTexture();
-  const windowEmissive = createWindowEmissiveTexture();
-  const buildingMaterial = new THREE.MeshStandardMaterial({
-    map: windowTexture,
-    emissiveMap: windowEmissive,
-    emissive: 0xffdca8,
-    emissiveIntensity: 0,
-    vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-
-  const geometries: THREE.BufferGeometry[] = [];
-  for (const building of layout.buildings) {
-    const geometry = new THREE.BoxGeometry(building.w, building.h, building.d);
-    geometry.translate(building.x, building.y + building.h / 2, building.z);
-    scaleBoxUV(geometry, building.w, building.h, building.d);
-
-    const color = new THREE.Color(building.color);
-    const count = geometry.attributes.position.count;
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      colors[i * 3] = color.r;
-      colors[i * 3 + 1] = color.g;
-      colors[i * 3 + 2] = color.b;
-    }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometries.push(geometry);
-  }
-
-  let buildings: THREE.Mesh;
-  if (geometries.length > 0) {
-    const merged = mergeGeometries(geometries, false);
-    if (!merged) throw new Error('Không thể gộp geometry toà nhà');
-    for (const geometry of geometries) geometry.dispose();
-    buildings = new THREE.Mesh(merged, buildingMaterial);
-    buildings.castShadow = true;
-    buildings.receiveShadow = true;
-    buildings.frustumCulled = false;
-    scene.add(buildings);
-  } else {
-    buildings = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial);
-  }
-
+function createTreeRender(
+  layout: CityLayout,
+  scene: THREE.Scene,
+): {
+  meshes: THREE.InstancedMesh[];
+  geometries: THREE.BufferGeometry[];
+  materials: THREE.Material[];
+} {
   const trunkGeometry = new THREE.CylinderGeometry(0.18, 0.26, 1.9, 6);
   const leafGeometry = new THREE.IcosahedronGeometry(1.55, 0);
   const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5b4633, roughness: 1 });
@@ -343,6 +303,8 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
   treeTrunks.receiveShadow = true;
   treeLeaves.castShadow = true;
   treeLeaves.receiveShadow = true;
+  treeTrunks.frustumCulled = false;
+  treeLeaves.frustumCulled = false;
 
   const dummy = new THREE.Object3D();
   layout.trees.forEach((tree, index) => {
@@ -361,21 +323,119 @@ export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRe
   treeLeaves.instanceMatrix.needsUpdate = true;
   scene.add(treeTrunks, treeLeaves);
 
-  addPoiMarkers(layout.pois, scene);
-  const lamps = addStreetLamps(layout, scene);
+  return {
+    meshes: [treeTrunks, treeLeaves],
+    geometries: [trunkGeometry, leafGeometry],
+    materials: [trunkMaterial, leafMaterial],
+  };
+}
+
+interface PoiMarkerStream {
+  update(x: number, z: number): void;
+  dispose(): void;
+}
+
+/**
+ * Builds each POI marker on first approach and then only toggles `visible`, so
+ * 132 facades never cost 132 draw calls at once.
+ */
+function createPoiMarkerStream(pois: PoiPoint[], scene: THREE.Scene): PoiMarkerStream {
+  const groups = new Map<number, THREE.Group>();
+
+  const ensure = (poi: PoiPoint): THREE.Group => {
+    const existing = groups.get(poi.id);
+    if (existing) return existing;
+    const group = buildPoiGroup(poi);
+    group.visible = false;
+    scene.add(group);
+    groups.set(poi.id, group);
+    return group;
+  };
+
+  let lastX = Number.POSITIVE_INFINITY;
+  let lastZ = Number.POSITIVE_INFINITY;
 
   return {
-    ground,
-    buildings,
-    treeTrunks,
-    treeLeaves,
+    update(x: number, z: number): void {
+      if (Math.abs(x - lastX) + Math.abs(z - lastZ) < POI_UPDATE_STEP) return;
+      lastX = x;
+      lastZ = z;
+      for (const poi of pois) {
+        const distance = Math.hypot(poi.x - x, poi.z - z);
+        if (distance <= POI_VISIBLE_RADIUS) {
+          ensure(poi).visible = true;
+        } else {
+          const group = groups.get(poi.id);
+          if (group) group.visible = false;
+        }
+      }
+    },
+    dispose(): void {
+      for (const group of groups.values()) {
+        scene.remove(group);
+        group.traverse((object) => {
+          if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
+            object.geometry.dispose();
+            const material = object.material as THREE.Material | THREE.Material[];
+            if (Array.isArray(material)) for (const item of material) item.dispose();
+            else material.dispose();
+          }
+        });
+      }
+      groups.clear();
+    },
+  };
+}
+
+export function createCityRender(layout: CityLayout, scene: THREE.Scene): CityRender {
+  const terrainData = getTerrain(layout.seed);
+  const mapCanvas = createCityCanvas(layout, terrainData, 2048);
+
+  const terrain: TerrainRender = createTerrainRender(terrainData, scene);
+  const roads: RoadRender = createRoadRender(layout, terrainData, scene);
+  const buildings: BuildingRender = createBuildingRender(layout, scene);
+  const poiMarkers = createPoiMarkerStream(layout.pois, scene);
+  const trees = createTreeRender(layout, scene);
+  const lamps = addStreetLamps(layout, terrainData, scene);
+
+  let lastX = Number.POSITIVE_INFINITY;
+  let lastZ = Number.POSITIVE_INFINITY;
+
+  return {
     mapCanvas,
-    texture,
     setNight(nightFactor: number) {
       const night = Math.max(0, Math.min(1, nightFactor));
-      buildingMaterial.emissiveIntensity = night * 0.85;
-      groundMaterial.emissiveIntensity = night * 0.6;
+      buildings.setNight(night);
       lamps.headMaterial.emissiveIntensity = night * 2.8;
+    },
+    update(x: number, _y: number, z: number): void {
+      // Each subsystem keeps its own threshold; this is only a cheap guard.
+      if (Math.abs(x - lastX) + Math.abs(z - lastZ) < 1) {
+        return;
+      }
+      lastX = x;
+      lastZ = z;
+      terrain.update(x, z);
+      roads.update(x, z);
+      buildings.update(x, z);
+      poiMarkers.update(x, z);
+    },
+    stats(): CityRenderStats {
+      return {
+        terrainChunks: terrain.visible(),
+        roadChunks: roads.visible(),
+        buildingChunks: buildings.visible(),
+      };
+    },
+    dispose(): void {
+      terrain.dispose();
+      roads.dispose();
+      buildings.dispose();
+      poiMarkers.dispose();
+      for (const mesh of trees.meshes) scene.remove(mesh);
+      for (const mesh of lamps.meshes) scene.remove(mesh);
+      for (const geometry of [...trees.geometries, ...lamps.geometries]) geometry.dispose();
+      for (const material of [...trees.materials, ...lamps.materials]) material.dispose();
     },
   };
 }
@@ -394,81 +454,78 @@ const POI_COLORS: Record<PoiPoint['kind'], number> = {
   helipad: 0xf0b429,
 };
 
-function addPoiMarkers(pois: PoiPoint[], scene: THREE.Scene): void {
-  for (const poi of pois) {
-    const color = POI_COLORS[poi.kind];
-    const group = new THREE.Group();
-    group.position.set(poi.x, poi.y, poi.z);
-    group.rotation.y = poi.yaw;
+function buildPoiGroup(poi: PoiPoint): THREE.Group {
+  const color = POI_COLORS[poi.kind];
+  const group = new THREE.Group();
+  group.position.set(poi.x, poi.y, poi.z);
+  group.rotation.y = poi.yaw;
 
-    const ringGeo = new THREE.RingGeometry(poi.radius - 0.25, poi.radius, 28);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
+  const ringGeo = new THREE.RingGeometry(poi.radius - 0.25, poi.radius, 28);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.y = 0.06;
+  group.add(ring);
+
+  if (poi.kind === 'safehouse') {
+    addSafehouseBuilding(poi, color, ringMat, group);
+  } else if (poi.kind === 'helipad') {
+    addHelipad(poi, group, ringMat);
+  } else {
+    const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.y = 0.06;
-    group.add(ring);
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = 3.25;
+    group.add(beam);
 
-    if (poi.kind === 'safehouse') {
-      addSafehouseBuilding(poi, color, ringMat, group);
-    } else if (poi.kind === 'helipad') {
-      addHelipad(poi, group, ringMat);
-    } else {
-      const beamGeo = new THREE.CylinderGeometry(0.18, 0.26, 6.5, 10, 1, true);
-      const beamMat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.22,
-        side: THREE.DoubleSide,
-        depthWrite: false,
+    if (poi.kind === 'spray') {
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2b4162, roughness: 0.6 });
+      const signMat = new THREE.MeshStandardMaterial({
+        color: 0x2f80ed,
+        emissive: 0x1b4f9c,
+        emissiveIntensity: 0.7,
       });
-      const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.position.y = 3.25;
-      group.add(beam);
-
-      if (poi.kind === 'spray') {
-        // Garage arch frame
-        const postMat = new THREE.MeshStandardMaterial({ color: 0x2b4162, roughness: 0.6 });
-        const signMat = new THREE.MeshStandardMaterial({
-          color: 0x2f80ed,
-          emissive: 0x1b4f9c,
-          emissiveIntensity: 0.7,
-        });
-        const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
-        leftPost.position.set(-3.2, 1.8, 0);
-        const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
-        rightPost.position.set(3.2, 1.8, 0);
-        const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
-        topBar.position.set(0, 3.85, 0);
-        group.add(leftPost, rightPost, topBar);
-      } else if (poi.kind === 'bank') {
-        addBankFacade(poi, color, group);
-      } else if (poi.kind === 'bounty') {
-        addBountyBoard(poi, color, group);
-      } else if (poi.kind === 'casino') {
-        addCasinoFacade(poi, color, group);
-      } else {
-        const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
-        const signMat = new THREE.MeshStandardMaterial({
-          color,
-          emissive: color,
-          emissiveIntensity: 0.65,
-        });
-        const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.4), kioskMat);
-        base.position.set(poi.radius * 0.75, 1.1, 0);
-        const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), signMat);
-        sign.position.set(poi.radius * 0.75, 2.5, 0);
-        group.add(base, sign);
-      }
+      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+      leftPost.position.set(-3.2, 1.8, 0);
+      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 0.45), postMat);
+      rightPost.position.set(3.2, 1.8, 0);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.75, 0.65), signMat);
+      topBar.position.set(0, 3.85, 0);
+      group.add(leftPost, rightPost, topBar);
+    } else if (poi.kind === 'bank') {
+      addBankFacade(poi, color, group);
+    } else if (poi.kind === 'bounty') {
+      addBountyBoard(poi, color, group);
+    } else if (poi.kind === 'casino') {
+      addCasinoFacade(poi, color, group);
+    } else {
+      const kioskMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.75 });
+      const signMat = new THREE.MeshStandardMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: 0.65,
+      });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.4), kioskMat);
+      base.position.set(poi.radius * 0.75, 1.1, 0);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), signMat);
+      sign.position.set(poi.radius * 0.75, 2.5, 0);
+      group.add(base, sign);
     }
-
-    scene.add(group);
   }
+
+  return group;
 }
 
 /** Bounty notice board: a lit frame with a red-orange wanted poster panel. */
@@ -614,7 +671,6 @@ function addHelipad(poi: PoiPoint, group: THREE.Group, ringMat: THREE.MeshBasicM
   ring.position.y = 0.17;
   group.add(ring);
 
-  // The `H`: two uprights and a crossbar, all laid flat on the slab.
   const bar = radius * 0.16;
   const span = radius * 0.62;
   for (const side of [-1, 1]) {

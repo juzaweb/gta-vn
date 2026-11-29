@@ -73,6 +73,7 @@ import { ChatUI } from '../ui/chat';
 import { GangUI } from '../ui/gang';
 import { Hud } from '../ui/hud';
 import type { ScoreRow } from '../ui/hud';
+import { WorldMapUI } from '../ui/map';
 import { ProgressionUI } from '../ui/progression';
 import { SafehouseDialogUI } from '../ui/safehouse';
 import { ShopUI } from '../ui/shop';
@@ -96,6 +97,7 @@ const RADIO_STORAGE_KEY = 'gta-vn.radio';
 
 export class Game {
   private readonly sceneBundle: SceneBundle;
+  private readonly container: HTMLElement;
   private readonly hud: Hud;
   private readonly chat: ChatUI;
   private readonly shop: ShopUI;
@@ -112,6 +114,7 @@ export class Game {
   private readonly audio: GameAudio;
 
   private cityRender: CityRender | null = null;
+  private worldMap: WorldMapUI | null = null;
   private pois: PoiPoint[] = [];
   private colliders: readonly Aabb[] = [];
   /** Terrain + bucketed colliders, shared with the client predictor. */
@@ -168,6 +171,7 @@ export class Game {
   constructor(container: HTMLElement, net: NetClient, audio: GameAudio) {
     this.net = net;
     this.audio = audio;
+    this.container = container;
     this.sceneBundle = createScene(container);
     this.hud = new Hud(container);
     this.effects = new Effects(this.sceneBundle.scene);
@@ -175,6 +179,7 @@ export class Game {
       onChat: () => this.openChat(),
       onGang: () => this.toggleGangPanel(),
       onProgression: () => this.toggleProgressionPanel(),
+      onMap: () => this.toggleMap(),
       onLockChange: (locked) => {
         this.hud.setLockHint(!locked && !this.anyPanelOpen() && this.running);
       },
@@ -273,6 +278,7 @@ export class Game {
     this.gang.hide();
     this.safehouse.hide();
     this.progressionUi.hide();
+    this.worldMap?.hide();
     this.timeline = new SnapshotTimeline();
     this.roster = new Map(welcome.roster.map((entry) => [entry.id, entry]));
     this.gangMates.clear();
@@ -309,6 +315,12 @@ export class Game {
     this.world = createStepWorld(terrain, city.colliders);
     this.pois = city.pois;
     this.cityRender = createCityRender(city, this.sceneBundle.scene);
+    this.worldMap = new WorldMapUI(this.container, city, this.cityRender.mapCanvas, {
+      onClose: () => {
+        this.input.setEnabled(true);
+        this.input.requestLock();
+      },
+    });
     this.minimap = new MinimapRenderer(
       this.hud.minimapCanvas,
       this.cityRender.mapCanvas,
@@ -518,7 +530,9 @@ export class Game {
       self?.altitude ?? 0,
       self?.parachuting ?? false,
     );
-    this.sceneBundle.followPlayer(this.visual.x, this.visual.z);
+    this.sceneBundle.followPlayer(this.visual.x, this.visual.y, this.visual.z);
+    this.cityRender?.update(this.visual.x, this.visual.y, this.visual.z);
+    this.worldMap?.sync(this.visual.x, this.visual.z, this.camera.yaw);
 
     this.worldTime = advanceWorldTime(this.worldTime, dt);
     const night = nightFactor(this.worldTime);
@@ -1038,7 +1052,8 @@ export class Game {
       this.tune.isOpen() ||
       this.gang.isOpen() ||
       this.safehouse.isOpen() ||
-      this.progressionUi.isOpen()
+      this.progressionUi.isOpen() ||
+      (this.worldMap?.isOpen() ?? false)
     );
   }
 
@@ -1675,7 +1690,7 @@ export class Game {
       return;
     }
     if (this.chat.isOpen() || this.shop.isOpen() || this.safehouse.isOpen()) return;
-    if (this.progressionUi.isOpen()) return;
+    if (this.progressionUi.isOpen() || this.worldMap?.isOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     this.gang.sync(this.gangState);
@@ -1692,10 +1707,24 @@ export class Game {
     if (this.chat.isOpen() || this.shop.isOpen() || this.safehouse.isOpen() || this.gang.isOpen()) {
       return;
     }
+    if (this.worldMap?.isOpen()) return;
     this.input.setEnabled(false);
     if (document.pointerLockElement) document.exitPointerLock();
     if (this.progression) this.progressionUi.sync(this.progression);
     this.progressionUi.show();
+    this.hud.setLockHint(false);
+  }
+
+  private toggleMap(): void {
+    if (!this.running || !this.worldMap) return;
+    if (this.worldMap.isOpen()) {
+      this.worldMap.hide();
+      return;
+    }
+    if (this.anyPanelOpen()) return;
+    this.input.setEnabled(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.worldMap.show(this.visual.x, this.visual.z, this.camera.yaw);
     this.hud.setLockHint(false);
   }
 
@@ -1781,10 +1810,12 @@ export class Game {
     this.gang.dispose();
     this.safehouse.dispose();
     this.progressionUi.dispose();
+    this.worldMap?.dispose();
     this.effects.clear();
     this.net.disconnect();
     this.audio.dispose();
+    this.sceneBundle.dispose();
     this.sceneBundle.renderer.dispose();
-    this.cityRender?.ground.geometry.dispose();
+    this.cityRender?.dispose();
   }
 }

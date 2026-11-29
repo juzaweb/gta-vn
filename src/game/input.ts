@@ -3,6 +3,7 @@ export interface InputCallbacks {
   onLockChange(locked: boolean): void;
   onGang(): void;
   onProgression(): void;
+  onMap(): void;
 }
 
 export class InputManager {
@@ -69,6 +70,7 @@ export class InputManager {
 
     if (event.code === 'KeyB' && !event.repeat) this.callbacks.onGang();
     if (event.code === 'KeyP' && !event.repeat) this.callbacks.onProgression();
+    if (event.code === 'KeyM' && !event.repeat) this.callbacks.onMap();
     if (event.code === 'Space' && !event.repeat) this.jumpQueued = true;
     if (event.code === 'KeyF' && !event.repeat) this.vehicleQueued = true;
     if (event.code === 'KeyR' && !event.repeat) this.reloadQueued = true;

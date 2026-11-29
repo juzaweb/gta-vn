@@ -13,23 +13,20 @@ const screenshotPath = process.env.SHOT ?? path.resolve('smoke.png');
 const waitMs = Number(process.env.WAIT_MS ?? 3500);
 
 const profileDir = mkdtempSync(path.join(os.tmpdir(), 'gta-vn-smoke-'));
-const chrome = spawn(
-  chromePath,
-  [
-    '--headless=new',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding',
-    '--remote-debugging-port=' + cdpPort,
-    '--user-data-dir=' + profileDir,
-    '--window-size=1440,900',
-    '--no-first-run',
-    '--no-default-browser-check',
-    appUrl,
-  ],
-  { stdio: 'ignore' },
-);
+const softwareGl = process.env.SMOKE_GPU !== '1';
+const chromeArgs = [
+  '--headless=new',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--remote-debugging-port=' + cdpPort,
+  '--user-data-dir=' + profileDir,
+  '--window-size=1440,900',
+  '--no-first-run',
+  '--no-default-browser-check',
+  appUrl,
+];
+if (softwareGl) chromeArgs.splice(1, 0, '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
+const chrome = spawn(chromePath, chromeArgs, { stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -372,6 +369,29 @@ if (process.env.RECONNECT === '1') {
   reconnectCheck = { before, during, after, hudStatus };
 }
 
+if (process.env.MAP === '1') {
+  await evaluate(
+    `(() => { document.querySelector('canvas.game-canvas').requestPointerLock(); return true; })()`,
+    true,
+  );
+  await sleep(300);
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    code: 'KeyM',
+    key: 'm',
+    windowsVirtualKeyCode: 77,
+    nativeVirtualKeyCode: 77,
+  });
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    code: 'KeyM',
+    key: 'm',
+    windowsVirtualKeyCode: 77,
+    nativeVirtualKeyCode: 77,
+  });
+  await sleep(900);
+}
+
 const diagnostics = await evaluate(`(() => {
   const canvas = document.querySelector('canvas.game-canvas');
   const gl = canvas ? (canvas.getContext('webgl2') || canvas.getContext('webgl')) : null;
@@ -388,6 +408,9 @@ const diagnostics = await evaluate(`(() => {
     weapon: document.querySelector('[data-el="weapon"]')?.textContent ?? null,
     remotes: game ? game.remotes?.size ?? null : null,
     vehicles: game ? game.vehicleVisuals?.size ?? null : null,
+    render: game?.sceneBundle?.renderer?.info?.render ?? null,
+    cityStats: game?.cityRender?.stats?.() ?? null,
+    mapOpen: game?.worldMap?.isOpen?.() ?? null,
     chat: [...document.querySelectorAll('.chat-line')].slice(-6).map((node) => node.textContent),
     renderer: gl ? gl.getParameter(gl.VERSION) : null,
   };
