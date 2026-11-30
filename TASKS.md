@@ -17,3 +17,4 @@
 - [x] Danh vọng, Cấp độ & Thành tựu (RP 1–100, 24 thành tựu, mục tiêu hàng ngày) — docs/plans/2026-11-28-reputation-progression-plan.md
 - [x] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
 - [ ] Bị bắt & Tù giam (Busted & Jail: 3–5 sao bị cảnh sát áp sát → tịch thu vũ khí, phạt tiền, ngồi tù hoặc bảo lãnh bằng E) — docs/plans/2026-11-29-busted-jail-plan.md
+- [ ] Rampage — Thử thách săn đuổi tại danh lam (nhấn E tại 4 landmark có sẵn, 20 kill NPC/90s, SMG cấp tạm, thưởng tiền/RP, cooldown 120s) — docs/plans/2026-11-30-rampage-challenge-plan.md
