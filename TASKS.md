@@ -18,3 +18,4 @@
 - [x] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
 - [ ] Bị bắt & Tù giam (Busted & Jail: 3–5 sao bị cảnh sát áp sát → tịch thu vũ khí, phạt tiền, ngồi tù hoặc bảo lãnh bằng E) — docs/plans/2026-11-29-busted-jail-plan.md
 - [ ] Trộm xe & Tiệm tháo xe (Hotwire & Chop Shop: xe nóng, rửa xe tại Pay 'n' Spray, bán xe tại điểm Rửa tiền bằng E, chống griefing & farm) — docs/plans/2026-11-29-chop-shop-hotwire-plan.md
+- [ ] Độ vũ khí tại Ammu-Nation (Weapon Mods: giảm thanh im lặng không lên sao, băng dài +50%, kính ngắm, lưu bitmask vĩnh viễn trong profile) — docs/plans/2026-12-02-weapon-mods-ammu-nation-plan.md
