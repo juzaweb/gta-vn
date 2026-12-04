@@ -18,3 +18,4 @@
 - [x] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
 - [ ] Bị bắt & Tù giam (Busted & Jail: 3–5 sao bị cảnh sát áp sát → tịch thu vũ khí, phạt tiền, ngồi tù hoặc bảo lãnh bằng E) — docs/plans/2026-11-29-busted-jail-plan.md
 - [ ] Trộm xe & Tiệm tháo xe (Hotwire & Chop Shop: xe nóng, rửa xe tại Pay 'n' Spray, bán xe tại điểm Rửa tiền bằng E, chống griefing & farm) — docs/plans/2026-11-29-chop-shop-hotwire-plan.md
+- [ ] Săn Linh Kiện Vũ trụ (Space Parts: 30 mảnh rải khắp tiểu hành tinh, nhặt bằng E, lưu vĩnh viễn theo profile, $150 + 60 RP mỗi mảnh, 2 thành tựu mốc 10/30) — docs/plans/2026-12-04-space-parts-collectibles-plan.md
