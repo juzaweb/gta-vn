@@ -18,3 +18,4 @@
 - [x] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
 - [ ] Bị bắt & Tù giam (Busted & Jail: 3–5 sao bị cảnh sát áp sát → tịch thu vũ khí, phạt tiền, ngồi tù hoặc bảo lãnh bằng E) — docs/plans/2026-11-29-busted-jail-plan.md
 - [ ] Trộm xe & Tiệm tháo xe (Hotwire & Chop Shop: xe nóng, rửa xe tại Pay 'n' Spray, bán xe tại điểm Rửa tiền bằng E, chống griefing & farm) — docs/plans/2026-11-29-chop-shop-hotwire-plan.md
+- [ ] Săn Kho Báu Danh Lam (Landmark Treasure Hunt: 14 địa danh thành kho báu khai quật bằng E, tiền/RP lưu vĩnh viễn, thưởng hoàn thành & 2 thành tựu) — docs/plans/2026-12-05-treasure-hunt-landmarks-plan.md
