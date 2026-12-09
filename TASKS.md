@@ -18,3 +18,4 @@
 - [x] Thế giới Tiểu Hành Tinh 2880 m (Asteroid world: terrain thật, bờ biển, núi, hẻm núi, cầu/hầm, xe 3D) — docs/plans/2026-11-28-asteroid-world-2880-plan.md
 - [ ] Bị bắt & Tù giam (Busted & Jail: 3–5 sao bị cảnh sát áp sát → tịch thu vũ khí, phạt tiền, ngồi tù hoặc bảo lãnh bằng E) — docs/plans/2026-11-29-busted-jail-plan.md
 - [ ] Trộm xe & Tiệm tháo xe (Hotwire & Chop Shop: xe nóng, rửa xe tại Pay 'n' Spray, bán xe tại điểm Rửa tiền bằng E, chống griefing & farm) — docs/plans/2026-11-29-chop-shop-hotwire-plan.md
+- [ ] Hợp đồng Ám sát (Assassination Contracts: `/hopdong` nhận việc NPC ở hub xa, nhận diện bằng E, hạ mục tiêu có vệ sĩ, tẩu thoát lấy tiền/RP, kỷ lục & chống farm) — docs/plans/2026-12-09-assassination-contracts-plan.md
